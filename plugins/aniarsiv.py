@@ -5,7 +5,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 ID = "aniarsiv"
 NAME = "AniArşiv"
-VERSION = 3
+VERSION = 4
 TYPE = "series"
 BASE_URL = "https://aniarsiv.com"
 PREVIOUS_HOSTS = ()
@@ -34,6 +34,19 @@ def _positive(value):
         return n if 0 < n <= 2147483647 else 0
     except (ValueError, TypeError):
         return 0
+
+
+def _year(*values):
+    for value in values:
+        n = _positive(value)
+        if 1900 <= n <= 2199:
+            return n
+    return None
+
+
+def _episode_number_from_slug(slug):
+    match = re.search(r"(?:^|[-_])(?:(\d+)[-_]bolum|bolum[-_](\d+))(?:[-_]|$)", slug, re.I)
+    return _positive(next((v for v in match.groups() if v), "")) if match else 0
 
 
 def _https(value):
@@ -101,7 +114,7 @@ def _cards(data):
         if SLUG.fullmatch(slug) and title:
             path = "/anime/" + slug
             cards.setdefault(path, {"path": path, "title": title, "poster": _poster(item),
-                                    "label": _text(item.get("yil")), "kind": "series"})
+                                    "label": _text(item.get("yil")), "year": _year(item.get("yil")), "kind": "series"})
     if raw and not cards:
         raise ValueError("AniArşiv: katalog kartları okunamadı")
     return list(cards.values())
@@ -151,15 +164,37 @@ def _latest_cards(data):
         number = next((n for value in (episode.get("index"), episode.get("number"),
                       row.get("bolum_index"), row.get("episode_index"), row.get("bolum_no"),
                       row.get("episode_number"), row.get("bolum_numarasi"), row.get("index"),
-                      row.get("number")) if (n := _positive(value))), 0)
+                      row.get("number"), row.get("bolum_numara"), row.get("bolum_number"),
+                      row.get("episode_no"), row.get("bolum"), episode.get("bolum_no"),
+                      episode.get("bolum_numarasi"), row.get("episodeNumber"), row.get("episode_num"),
+                      row.get("bolumIndex"), episode.get("episode_number"), row.get("bolum_sira"),
+                      row.get("episode"), row.get("bolum_num"), row.get("episodeNumber"),
+                      episode.get("bolum"), episode.get("episode_no"), episode.get("bolum_numara"),
+                      episode.get("bolum_index"), row.get("bolumNo"), row.get("episodeIndex"))
+                      if (n := _positive(value))), 0) or _episode_number_from_slug(slug)
+        if not number:
+            # Some API rows expose the number only in a human-readable episode label.
+            label_text = _first_text(episode.get("ad"), row.get("bolum_ad"), row.get("episode_title"), row.get("ad"))
+            match = re.search(r"(?:\bE(\d+)\b|\b(\d+)\s*\.?\s*b[oö]l[uü]m\b|\bb[oö]l[uü]m\s*(\d+)\b)", label_text, re.I)
+            if match:
+                number = _positive(next((v for v in match.groups() if v), ""))
+        if not number and anime_slug and slug.startswith(anime_slug + "-"):
+            suffix = slug[len(anime_slug) + 1:]
+            if suffix.isdecimal():
+                number = _positive(suffix)
+        season = next((n for value in (episode.get("season"), episode.get("season_number"),
+                       row.get("season"), row.get("season_number"), row.get("sezon"), row.get("sezon_no"))
+                       if (n := _positive(value))), 1)
+        year = _year(anime.get("yil"), anime.get("year"), row.get("anime_yil"), row.get("anime_year"), row.get("yil"))
         poster = _poster(anime) or next((url for key in ("anime_cover_image", "anime_poster",
                      "anime_resim", "anime_banner_image", "anime_image", "anime_cover", "poster")
                      if (url := _https(row.get(key)))), "") or _poster(row)
         path = "/bolum/" + slug
-        label = f"1. Sezon {number}. Bölüm" if number else _first_text(
+        label = f"{season}. Sezon {number}. Bölüm" if number else _first_text(
             episode.get("ad"), row.get("bolum_ad"), row.get("episode_title"), row.get("ad"), "Bölüm")
         cards.setdefault(path, {"path": path, "title": title, "poster": poster,
-                                "label": label, "kind": "episode"})
+                                "label": label, "kind": "episode", "year": year,
+                                "season": season, "number": number or None})
     if raw and not cards:
         raise ValueError("AniArşiv: son bölümler alanları tanınmadı")
     return list(cards.values())[:LATEST_LIMIT]
