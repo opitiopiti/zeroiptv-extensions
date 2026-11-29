@@ -1,4 +1,4 @@
-"""JetFilmizle — ZeroIPTV SDK 3. Authorized sources, subtitle group only."""
+"""JetFilmizle — ZeroIPTV SDK 3. Authorized sources, subtitled and domestic groups only."""
 import json
 import re
 from urllib.parse import quote, urlencode, urljoin, urlsplit
@@ -6,7 +6,7 @@ from bs4 import BeautifulSoup
 
 ID = "jetfilmizle"
 NAME = "JetFilmizle"
-VERSION = 2
+VERSION = 3
 TYPE = "movie"
 BASE_URL = "https://jetfilmizle.app"
 PREVIOUS_HOSTS = ("jetfilmizle.tv", "jetfilmizle.com", "jetfilmizle.now")
@@ -16,6 +16,7 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
       "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36")
 HOSTS = {urlsplit(BASE_URL).hostname, *PREVIOUS_HOSTS}
 MAX_SOURCES = 6
+ALLOWED_PLAYER_GROUPS = ("altyazili", "yerli")
 
 
 def _https(value, base=BASE_URL + "/"):
@@ -141,14 +142,15 @@ def search(ctx, query):
     return {"items": _cards(doc, base), "next": False}
 
 
-def _subtitle_buttons(doc):
+def _allowed_buttons(doc):
     for group in doc.select("div.player-sources-group"):
-        if str(group.get("data-player-group", "")).strip().lower() != "altyazili":
+        player_type = str(group.get("data-player-group", "")).strip().lower()
+        if player_type not in ALLOWED_PLAYER_GROUPS:
             continue
         for button in group.select("button.player-source-btn[data-source-index]"):
             index = str(button.get("data-source-index", "")).strip()
             if index:
-                yield index
+                yield player_type, index
 
 
 def get_details(ctx, path):
@@ -158,8 +160,8 @@ def get_details(ctx, path):
     title = title or _meta(doc, 'meta[property="og:title"]').split(" (")[0].strip()
     if not title:
         raise ValueError("JetFilmizle: film başlığı bulunamadı")
-    if not any(_subtitle_buttons(doc)):
-        raise ValueError("JetFilmizle: Türkçe altyazılı kaynak bulunamadı")
+    if not any(_allowed_buttons(doc)):
+        raise ValueError("JetFilmizle: Türkçe altyazılı veya yerli kaynak bulunamadı")
     return {"path": _path(path), "title": title,
             "poster": _https(_meta(doc, 'meta[property="og:image"]'), base),
             "plot": _meta(doc, 'meta[name="description"]'), "episodes": [], "complete": True}
@@ -314,16 +316,16 @@ def resolve(ctx, path):
     film_id = str(fid.get("value", "")).strip() if fid else ""
     if not film_id:
         raise ValueError("JetFilmizle: film_id bulunamadı")
-    indices = list(dict.fromkeys(_subtitle_buttons(doc)))[:MAX_SOURCES]
-    if not indices:
-        raise ValueError("JetFilmizle: Türkçe altyazılı kaynak bulunamadı")
-    for index in indices:
+    sources = list(dict.fromkeys(_allowed_buttons(doc)))[:MAX_SOURCES]
+    if not sources:
+        raise ValueError("JetFilmizle: Türkçe altyazılı veya yerli kaynak bulunamadı")
+    for player_type, index in sources:
         r = _get(ctx, BASE_URL + "/jetplayer", "resolve", film_url,
-                 {"film_id": film_id, "source_index": index, "player_type": "altyazili"})
+                 {"film_id": film_id, "source_index": index, "player_type": player_type})
         iframe = BeautifulSoup(r.body, "html.parser").select_one("iframe[src]")
         player = _https(iframe.get("src"), film_url) if iframe else ""
         if player:
             result = _resolve_player(ctx, player, film_url)
             if result:
                 return result
-    raise ValueError("JetFilmizle: desteklenen altyazılı video kaynağı bulunamadı")
+    raise ValueError("JetFilmizle: desteklenen altyazılı veya yerli video kaynağı bulunamadı")
