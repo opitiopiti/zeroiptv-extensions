@@ -6,14 +6,14 @@ from bs4 import BeautifulSoup
 
 ID = "jetfilmizle"
 NAME = "JetFilmizle"
-VERSION = 1
+VERSION = 2
 TYPE = "movie"
 BASE_URL = "https://jetfilmizle.app"
 PREVIOUS_HOSTS = ("jetfilmizle.tv", "jetfilmizle.com", "jetfilmizle.now")
 ENABLED = True
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-      "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+      "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36")
 HOSTS = {urlsplit(BASE_URL).hostname, *PREVIOUS_HOSTS}
 MAX_SOURCES = 6
 
@@ -165,7 +165,7 @@ def get_details(ctx, path):
             "plot": _meta(doc, 'meta[name="description"]'), "episodes": [], "complete": True}
 
 
-def _media(url, referer, subtitles=None, mime=None):
+def _media(url, referer, subtitles=None, mime=None, playback_headers=None):
     url = _https(url, referer)
     if not url:
         return None
@@ -175,6 +175,8 @@ def _media(url, referer, subtitles=None, mime=None):
     if not mime:
         return None
     headers = {"User-Agent": UA, "Referer": referer, "Accept": "*/*"}
+    if playback_headers:
+        headers.update(playback_headers)
     return {"url": url, "mimeType": mime, "headers": dict(headers),
             "manifestHeaders": dict(headers), "subtitles": subtitles or []}
 
@@ -252,14 +254,25 @@ def _vip(ctx, url, referer):
     else:
         route = "/api/video?" + urlencode({"id": video_id})
     data = _json_response(_get(ctx, base + route, "extractor", url))
+    # The media URL may be relative to the worker, but the requesting
+    # player document is the VideoPark embed, not the worker itself.
+    player = urlsplit(url)
+    player_origin = f"{player.scheme}://{player.netloc}"
+    playback_headers = {
+        "Referer": player_origin + "/",
+        "Origin": player_origin,
+        "Accept-Language": "tr-TR,tr;q=0.9,en-GB;q=0.8,en;q=0.7,en-US;q=0.6",
+    }
     hls = data.get("hlsSource")
     if isinstance(hls, dict):
-        result = _media(hls.get("file"), base + "/", mime="application/x-mpegURL")
+        result = _media(hls.get("file"), base + "/", mime="application/x-mpegURL",
+                        playback_headers=playback_headers)
         if result:
             return result
     for row in data.get("mp4Sources") or []:
         if isinstance(row, dict):
-            result = _media(row.get("file"), base + "/", mime="video/mp4")
+            result = _media(row.get("file"), base + "/", mime="video/mp4",
+                            playback_headers=playback_headers)
             if result:
                 return result
     return None
