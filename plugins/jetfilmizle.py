@@ -6,7 +6,7 @@ from bs4 import BeautifulSoup
 
 ID = "jetfilmizle"
 NAME = "JetFilmizle"
-VERSION = 3
+VERSION = 4
 TYPE = "movie"
 BASE_URL = "https://jetfilmizle.app"
 PREVIOUS_HOSTS = ("jetfilmizle.tv", "jetfilmizle.com", "jetfilmizle.now")
@@ -17,6 +17,48 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
 HOSTS = {urlsplit(BASE_URL).hostname, *PREVIOUS_HOSTS}
 MAX_SOURCES = 6
 ALLOWED_PLAYER_GROUPS = ("altyazili", "yerli")
+
+
+def _language_label(value):
+    """Classify explicit language labels, not movie names or descriptions."""
+    text = str(value or "").casefold().translate(str.maketrans("ıüşöçğ", "iusocg"))
+    text = text.replace("\u0307", "")
+    text = re.sub(r"\s*\(\d+\)\s*$", "", text)
+    text = re.sub(r"[-_]+", " ", text)
+    text = " ".join(text.split())
+    if text in ("yerli", "yerli film", "yerli yapim", "yerli filmler", "turkce orijinal"):
+        return "yerli"
+    if text in ("altyazili", "altyazi", "turkce altyazili", "turkce altyazi", "sub", "subbed", "subtitled"):
+        return "altyazili"
+    if text in ("dublaj", "turkce dublaj", "turkce dublajli", "dublajli", "dub", "dubbed"):
+        return "dublaj"
+    return ""
+
+
+def _visible_labels(node, *, group=False):
+    """Read standalone visible labels without mixing in source buttons or titles."""
+    labels = set()
+    for el in [node, *node.find_all(True)]:
+        if el.name in ("script", "style", "input", "img", "svg", "button", "a", "h1"):
+            continue
+        if el is not node and el.find_parent(["button", "script", "style", "svg"]):
+            continue
+        if not group and (el.name in ("h2", "h3", "h4", "h5", "h6") or el.find_parent(["h2", "h3", "h4", "h5", "h6"])):
+            continue
+        for key in ("data-label", "data-player-label", "aria-label"):
+            label = _language_label(el.get(key))
+            if label:
+                labels.add(label)
+        # Direct text and text-only label elements (possibly nested spans).
+        own = " ".join(str(t) for t in el.find_all(string=True, recursive=False))
+        label = _language_label(own)
+        if label:
+            labels.add(label)
+        if not el.select("button, script, style, h1, h3.fc-title"):
+            label = _language_label(el.get_text(" ", strip=True))
+            if label:
+                labels.add(label)
+    return labels
 
 
 def _https(value, base=BASE_URL + "/"):
@@ -103,8 +145,12 @@ def _cards(doc, base):
         if not path or not title or path in seen:
             continue
         # Only use explicit language metadata, never infer it from a movie title.
-        lang = str(card.get("data-player-group", "") or card.get("data-language", "")).strip().lower()
-        if lang in ("dublaj", "dub", "dubbed", "türkçe dublaj"):
+        labels = _visible_labels(card)
+        # A domestic movie may use the internal dublaj code. Prefer visible labels.
+        lang = _language_label(card.get("data-language") or card.get("data-player-group"))
+        if not labels:
+            labels = {lang} if lang else set()
+        if labels == {"dublaj"}:
             continue
         y = card.select_one("span.fc-year")
         items.append({"path": path, "title": title, "poster": _poster(card, base),
@@ -144,8 +190,17 @@ def search(ctx, query):
 
 def _allowed_buttons(doc):
     for group in doc.select("div.player-sources-group"):
-        player_type = str(group.get("data-player-group", "")).strip().lower()
-        if player_type not in ALLOWED_PLAYER_GROUPS:
+        player_type = str(group.get("data-player-group", "")).strip()
+        code = player_type.lower()
+        if code not in (*ALLOWED_PLAYER_GROUPS, "dublaj"):
+            continue
+        labels = _visible_labels(group, group=True)
+        if code == "dublaj":
+            # The site uses dublaj as a transport code for domestic movies too.
+            # Only an explicit local group label can opt this group in.
+            if "yerli" not in labels or "dublaj" in labels:
+                continue
+        elif "dublaj" in labels and not labels.intersection(ALLOWED_PLAYER_GROUPS):
             continue
         for button in group.select("button.player-source-btn[data-source-index]"):
             index = str(button.get("data-source-index", "")).strip()
