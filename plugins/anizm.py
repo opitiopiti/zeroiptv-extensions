@@ -8,7 +8,7 @@ from bs4 import BeautifulSoup
 
 ID = "anizm"
 NAME = "Anizm"
-VERSION = 1
+VERSION = 2
 TYPE = "series"
 BASE_URL = "https://anizm.net"
 PREVIOUS_HOSTS = ()
@@ -16,6 +16,18 @@ ENABLED = True
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
 PAGE_HEADERS = {"User-Agent": USER_AGENT, "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7", "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+# SDK 3 HTTP köprüsünün izin verdiği sayfa başlıkları.
+# Referer site içi gezinme olduğundan Sec-Fetch-Site same-origin.
+NAVIGATION_HEADERS = {
+    **PAGE_HEADERS,
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+    "Sec-CH-UA": '"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"',
+    "Sec-CH-UA-Mobile": "?0",
+    "Sec-CH-UA-Platform": '"Windows"',
+    "Sec-Fetch-Dest": "document",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Site": "same-origin",
+}
 M3U8_HEADERS = {"User-Agent": USER_AGENT, "Accept": "*/*", "Referer": "https://anizmplayer.com/", "Origin": "https://anizmplayer.com"}
 SEGMENT_HEADERS = dict(M3U8_HEADERS)
 PLAYER_ORIGIN = "https://anizmplayer.com"
@@ -53,7 +65,7 @@ def site_url(path):
 
 
 def document(ctx, path, operation="catalog"):
-    response = ctx.get(site_url(path), headers=PAGE_HEADERS, referer=BASE_URL + "/", operation=operation)
+    response = ctx.get(site_url(path), headers=NAVIGATION_HEADERS, referer=BASE_URL + "/", operation=operation)
     return BeautifulSoup(response.body, "html.parser"), response.url
 
 
