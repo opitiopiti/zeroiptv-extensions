@@ -128,4 +128,77 @@ class BuildTests(unittest.TestCase):
         build.build()
         self.assertEqual((ROOT/'repo.tsv').read_bytes(),before)
 
+
+class AniziumTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import json
+        cls.json = json
+        fields = next((line.split('\t') for line in (ROOT/'repo.tsv').read_text().splitlines()[1:] if line.split('\t')[0] == 'anizium'), None)
+        if fields is None:
+            raise unittest.SkipTest('Anizium disabled or removed')
+        path = ROOT/fields[7]
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == fields[8]
+        sys.path.insert(0, str(path))
+        cls.p = importlib.import_module(f'zeroext_{fields[0]}_v{fields[1]}')
+
+    def ctx(self, pages):
+        return FakeContext({self.p.API_URL+k:self.json.dumps(v) for k,v in pages.items()})
+
+    def test_catalog_and_api_bridge(self):
+        ctx = self.ctx({'/page/top?platform=all&page=2':{'page':{'data':[{'ID':'sample','name':'Sample','poster':'https://example.com/poster.jpg'},{'ID':'film','name':'Film','type':'movie'}], 'next_page':3}}})
+        result = self.p.get_animes(ctx,2)
+        self.assertEqual([c['kind'] for c in result['items']], ['series','movie'])
+        self.assertTrue(result['next'])
+        self.assertEqual(ctx.calls[0][1]['operation'],'catalog')
+        headers = ctx.calls[0][1]['headers']
+        self.assertEqual(headers['language'],'tr')
+        self.assertEqual(headers['site'],'main')
+        self.assertRegex(headers['Cf-Control'], r'^[0-9a-f]+$')
+
+    def test_search_encoding(self):
+        ctx = self.ctx({'/page/search?value=A+B&page=1':{'page':{'data':[{'ID':'a','name':'A B'}],'next_page':2}}})
+        self.assertEqual(self.p.search(ctx,'A B')['items'][0]['path'],'/anime/a')
+        self.assertEqual(ctx.calls[0][1]['operation'],'search')
+        self.assertFalse(self.p.search(ctx,'')['items'])
+
+    def test_details_and_seasons(self):
+        ctx = self.ctx({'/anime/get?id=sample':{'data':{'name':'Sample','seasons':[{'number':2,'episodes':[{'number':8,'name':'Eight'}]},{'number':1,'episodes':[{'number':1}]}]}}})
+        result=self.p.get_details(ctx,'/anime/sample')
+        self.assertEqual([e['season'] for e in result['episodes']],[1,2])
+        self.assertEqual(result['episodes'][1]['path'],'/watch/sample?season=2&episode=8')
+        self.assertEqual(ctx.calls[0][1]['operation'],'details')
+
+    def test_movie_details(self):
+        ctx = self.ctx({'/anime/get?id=film':{'data':{'name':'Film','type':'movie'}}})
+        self.assertEqual(self.p.get_details(ctx,'/anime/film')['path'],'/watch/film')
+
+    def test_resolve_best_and_subtitles(self):
+        ctx = self.ctx({'/anime/source?id=sample&site=main&season=2&episode=8':{'success':True,'groups':[{'items':[{'link':'https://example.com/low.m3u8','quality':480},{'link':'https://example.com/high.m3u8','quality':1080}]}],'subtitles':[{'name':'Türkçe','link':'https://example.com/sub.vtt'}]}})
+        result=self.p.resolve(ctx,'/watch/sample?season=2&episode=8')
+        self.assertEqual(result['url'],'https://example.com/high.m3u8')
+        self.assertEqual(result['mimeType'],'application/x-mpegURL')
+        self.assertEqual(result['subtitles'][0]['language'],'tr')
+        self.assertEqual(result['headers']['Referer'],'https://x.anizium.co/')
+        self.assertNotIn('Cf-Control',result['headers'])
+        self.assertEqual(ctx.calls[0][1]['operation'],'resolve')
+
+    def test_invalid_episode_rejected(self):
+        ctx=self.ctx({})
+        with self.assertRaises(ValueError): self.p.resolve(ctx,'/watch/sample?season=2')
+        self.assertEqual(ctx.calls,[])
+
+    def test_redirect_rejected(self):
+        ctx=SimpleNamespace(get=lambda *a,**kw:SimpleNamespace(url='https://example.com/',body='{}'))
+        with self.assertRaises(ValueError): self.p.get_animes(ctx)
+
+    def test_invalid_api_json_rejected(self):
+        ctx=FakeContext({self.p.API_URL+'/page/top?platform=all&page=1':'<html>no access</html>'})
+        with self.assertRaises(ValueError): self.p.get_animes(ctx)
+
+    def test_no_unverified_latest_feed(self):
+        self.assertFalse(hasattr(self.p,'get_home'))
+        self.assertEqual(build.inspect_source(ROOT/'plugins/anizium.py')[1], ['animeler'])
+
 if __name__=='__main__': unittest.main()
+

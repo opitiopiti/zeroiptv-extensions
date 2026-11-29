@@ -1,4 +1,4 @@
-# ZeroIPTV — Python Eklenti Geliştirme Kılavuzu (V14 / SDK 3)
+# ZeroIPTV — Python Eklenti Geliştirme Kılavuzu (V23 / SDK 3+)
 
 Bu belge hem insan geliştiriciler hem de ChatGPT gibi kod üreten araçlar için **tam eklenti sözleşmesidir**. Yeni bir site için bu README'yi ve sitenin mevcut Python kodunu, örnek HTML/API yanıtlarını vererek ZeroIPTV uyumlu bir eklenti isteyebilirsiniz. Android kodunu yeniden yazmak gerekmez; aşağıdaki sözleşmeye uyulmalıdır.
 
@@ -8,7 +8,7 @@ ZeroIPTV Android uygulaması Kotlin, Chaquopy ve Python 3.11 kullanır. Eklentil
 
 Yeni bir eklenti hazırlatırken aşağıdaki talimatı bu README'nin tamamı ve siteye ait mevcut kaynak kodu ile birlikte gönderin:
 
-> Bu README'deki ZeroIPTV V16 SDK 3 sözleşmesine uygun **tek dosyalık** Python eklentisi hazırla. Verdiğim site kaynak kodunu ve HTML/API örneklerini incele; bilinen URL ve ayrıştırma mantığını koru. `plugins/<id>.py` dosyasının tam kodunu ver. Metadata sabitlerini, HTTP başlıklarını, yalnız gerçekten desteklenen `get_home`, `get_series`, `get_movies`, `get_animes` fonksiyonlarını, zorunlu `search`, `get_details`, `resolve` fonksiyonlarını ve yardımcıları aynı dosyada yaz. Desteklenmeyen bölüm için boş fonksiyon veya sahte veri oluşturma. Kategori, Popüler, Trend gibi yeni ekran bölümü ekleme. Tüm ağ çağrılarında `ctx.get` kullan; yalnız erişim yetkisi olan kaynaklarla çalış. Manifest ve segment başlıklarını ayrı döndür. İçerik yolları domain'den bağımsız olsun. Yeni eklentide VERSION=1; mevcut eklentide VERSION artır. Python 3.11 ve BeautifulSoup kullan, başka bağımlılık ekleme. Dönüş biçimlerini bu README'deki alanlarla birebir eşleştir. Bilinmeyen HTML seçicilerini, URL yollarını veya oynatma yöntemlerini uydurma; doğrulanamayan yerleri belirt. Çevrimdışı fixture testleri ve yayınlama adımlarını da ver. Repo indeksini elle yazma; `build.py` ile üret. Android kodunu, Xtream API'yi, oynatıcıları ve diğer eklentileri değiştirme.
+> Bu README'deki ZeroIPTV V23 SDK 3+ sözleşmesine uygun **tek dosyalık** Python eklentisi hazırla. Verdiğim site kaynak kodunu ve HTML/API örneklerini incele; bilinen URL ve ayrıştırma mantığını koru. `plugins/<id>.py` dosyasının tam kodunu ver. Metadata sabitlerini, HTTP başlıklarını, yalnız gerçekten desteklenen `get_home`, `get_series`, `get_movies`, `get_animes` fonksiyonlarını, zorunlu `search`, `get_details`, `resolve` fonksiyonlarını ve yardımcıları aynı dosyada yaz. Desteklenmeyen bölüm için boş fonksiyon veya sahte veri oluşturma. Kategori, Popüler, Trend gibi yeni ekran bölümü ekleme. Tüm ağ çağrılarında `ctx.get`, `ctx.post` veya `ctx.request` kullan; yalnız erişim yetkisi olan kaynaklarla çalış. Manifest ve segment başlıklarını ayrı döndür. İçerik yolları domain'den bağımsız olsun. Yeni eklentide VERSION=1; mevcut eklentide VERSION artır. Python 3.11 ve BeautifulSoup kullan, başka bağımlılık ekleme. Dönüş biçimlerini bu README'deki alanlarla birebir eşleştir. Bilinmeyen HTML seçicilerini, URL yollarını veya oynatma yöntemlerini uydurma; doğrulanamayan yerleri belirt. Çevrimdışı fixture testleri ve yayınlama adımlarını da ver. Repo indeksini elle yazma; `build.py` ile üret. Android kodunu, Xtream API'yi, oynatıcıları ve diğer eklentileri değiştirme.
 
 Güncelleme için mevcut `plugins/<id>.py` dosyasını da gönderin. Yeni eklenti geliştirmek için tüm Android projesi gerekmez.
 
@@ -23,8 +23,8 @@ Güncelleme için mevcut `plugins/<id>.py` dosyasını da gönderin. Yeni eklent
 
 - Dört fonksiyon isteğe bağlıdır; en az biri bulunmalıdır. Fonksiyon varsa ilgili bölüm gösterilir, yoksa hiç gösterilmez. Boş `def`, `pass`, `...` ile sahte fonksiyon tanımlamayın. Sıra sabittir: Son Bölümler → Diziler → Filmler → Animeler.
 - `build.py` dosyayı çalıştırmadan AST ile üst düzey `def` tanımlarını bulur ve `repo.tsv` üretir. Android paketi çalıştırırken gerçek çağrılabilir fonksiyonların indeksle eşleşmesini kontrol eder. Fonksiyon eklemek veya kaldırmak için APK değiştirilmez; VERSION artırılır ve paket yeniden üretilir.
-- `get_popular`, `get_genres` vb. yardımcı olabilir ama yeni ekran bölümü oluşturmaz. Özel row listeleri ve kategori paneli yoktur. Arama ve yenileme araç çubuğundadır.
-- Kaynak seçimi korunur. İlk mevcut bölüm açılır; bütün bölümler aynı anda ağdan çekilmez. Anime filmse `kind="movie"`, bölümlü anime ise `kind="series"` veya `"episode"` döndürün. Ayrı anime oynatıcısı yoktur.
+- `get_popular`, `get_genres` vb. yardımcı olabilir ama yeni ekran bölümü oluşturmaz. Özel row listeleri ve kategori paneli yoktur. Arama ve favoriler ana navigasyondadır; yenileme eklentiler alt menüsündedir.
+- Sağlayıcı seçimi yoktur; içerik türüne göre bütün etkin sağlayıcılar ortak katalogda gösterilir. Açılışta ilk sayfalar hazırlanır. Anime filmse `kind="movie"`, bölümlü anime ise `kind="series"` veya `"episode"` döndürün. Ayrı anime oynatıcısı yoktur.
 - DiziBox yalnız `get_home` ve `get_series` içerir. Diziler fonksiyonu `/dizi-arsivi/` ve `/dizi-arsivi/page/<n>/` sayfalarındaki posterli dizi kartlarını okur. Alfabetik metin listesi poster kartı olarak kullanılmaz.
 
 ## 3. Dosya düzeni ve metadata
@@ -76,9 +76,25 @@ def get_document(ctx, path, operation="catalog"):
     return BeautifulSoup(response.body, "html.parser"), response.url
 ```
 
-`ctx.get(url, referer=None, headers=None, operation="catalog")` dönen nesnede `body` (metin), `url` (son adres) ve `content_type` vardır. Başarısız HTTP durumları istisna üretir; `response.status_code` alanı yoktur. İşlem adları: `catalog`, `search`, `details`, `season`, `resolve`, `extractor`. Gerçek istekler, durum kodları, süreler ve bağlantı hataları `tag:ZeroExtensions` Logcat'te bulunur. Ayrıntılı aday URL listeleri varsayılan olarak kapalıdır. Medya istekleri ortak oynatıcı katmanında loglanır.
+### Genel HTTP API (V23)
 
-Desteklenen başlıklar: `Accept`, `Accept-Language`, `User-Agent`, `Referer`, `Origin`, `Sec-CH-UA`, `Sec-CH-UA-Mobile`, `Sec-CH-UA-Platform`, `Sec-Fetch-Dest`, `Sec-Fetch-Mode`, `Sec-Fetch-Site`. `Host`, `Range`, `Connection`, `Accept-Encoding` otomatik yönetilir. Standart Python 3.11 ve BeautifulSoup 4.13.4 hazırdır. POST, özel cookie oturumu ve ek üçüncü taraf paketler SDK'da hazır değildir. Doğrudan `requests` veya `urllib` ağ çağrısı ortak Logcat/timeout katmanını atlayabilir; `ctx.get` kullanın. Köprü HTTPS, bağlantı/adres kontrolleri, 3 eşzamanlı HTTP isteği, en çok 2 MB yanıt ve zaman aşımı uygular. Çok büyük sayfalarda sayfalama kullanın.
+```python
+response = ctx.get("https://example.com/api/list", headers={"Accept": "application/json", "X-Client": "example"}, operation="catalog")
+data = response.json()
+response = ctx.post("https://example.com/api/form", data={"id": "123"}, operation="resolve")
+response = ctx.post("https://example.com/api/query", json={"page": 1}, operation="search")
+response = ctx.request("GET", "https://example.com/api/status", raise_for_status=False)
+```
+
+- `ctx.get(url, referer=None, headers=None, operation="catalog", **kwargs)` eski SDK 3 eklentileriyle uyumludur. `ctx.post` aynı parametreleri alır; varsayılan işlem `extractor`.
+- `ctx.request(method, url, referer=None, headers=None, operation="catalog", data=None, json=None, cookies=True, raise_for_status=True)`. GET, HEAD, POST, PUT, DELETE ve OPTIONS kabul edilir. POST/PUT için `data` form sözlüğü, çift listesi veya ham UTF-8 metin; `json` JSON olarak gönderilir. İkisi birlikte kullanılamaz. İçerik türü otomatik atanır, Python başlığıyla değiştirilebilir.
+- Yanıt: `body`, `text`, `url`, `content_type`, `status_code`, `headers` (başlık adı → değer listesi), `json()`. Başarısız HTTP durumları varsayılan olarak istisna üretir; `raise_for_status=False` ile yanıt okunabilir. Ağ/TLS hataları yine istisnadır.
+- API başlıklarının adı/değeri Python tarafından belirlenir; sağlayıcı veya domain adına göre Kotlin kuralı yoktur. Geçerli başlık adları, en fazla 64 alan, 4096 karakterlik değerler; kontrol karakterleri ve taşıma/proxy başlıkları kabul edilmez. Örneğin `Host`, `Connection`, `Content-Length`, `Accept-Encoding` motor tarafından yönetilir. Başka origin'e otomatik yönlendirmede özel başlıklar aktarılmaz; gövdeli yönlendirme reddedilir. Gerekirse hedefe yetkili ayrı istek açıkça yapılır.
+- Cookie jar her Python işlemine özeldir (`get_home`, `search`, `resolve` vb.); aynı işlemdeki çağrılar oturumu paylaşır. İşlemler arasında kalıcı çerez saklanmaz. `cookies=False` otomatik çerezleri devre dışı bırakır. Başka sağlayıcıyla oturum paylaşılmaz.
+- HTTP metodu, durum, süre, URL (query değerleri maskeli) ve başlık adları `tag:ZeroExtensions` debug filtresindedir. İstek gövdesi, yanıt içeriği ve özel başlık değerleri yazılmaz. URL path'lerine hassas değer koymayın.
+- HTTPS, 443, yerel adres kontrolü, 3 eşzamanlı istek, 2 MB yanıt, 256 KB istek gövdesi, 5 yönlendirme ve mevcut işlem zaman aşımı korunur. TLS doğrulaması kapatılamaz. Bu ağ katmanı erişim engelini aşmaz; API erişim yetkisi gereklidir.
+- Media3 oynatma başlıkları ayrı, eski SDK 3 izin listesine bağlıdır: `Accept`, `Accept-Language`, `User-Agent`, `Referer`, `Origin`, `Sec-CH-UA`, `Sec-CH-UA-Mobile`, `Sec-CH-UA-Platform`, `Sec-Fetch-Dest`, `Sec-Fetch-Mode`, `Sec-Fetch-Site`. API'deki özel başlıklar otomatik medya isteklerine aktarılmaz. Oynatıcıya yeni kimlik doğrulama/DRM protokolü eklenmedi.
+- Python 3.11 ve BeautifulSoup 4.13.4 mevcut. Ağ için doğrudan `urllib`/`requests` kullanmayın. WebSocket, tarayıcı JavaScript yürütme, multipart/binary upload veya yeni yerel kütüphaneler bu SDK kapsamı dışında.
 
 ## 5. Liste fonksiyonları ve dönüş biçimi
 
@@ -196,7 +212,7 @@ python -m unittest -v test_plugins
 ```
 
 4. `plugins/`, oluşturulan `repo.tsv` ve `packages/<id>-<version>.zip` dosyalarını aynı Git commit'inde yükleyin. GitHub Actions otomatik üretim yapabilir; yazma izni gereklidir. Dal koruması veya eşzamanlı push varsa yerel üretip tek commit tercih edin. Eski paketler yeni indekste referans edilmiyorsa artık kullanılmaz.
-5. Uygulamada Depoyu yenile seçeneğine basın veya yeniden açın. APK'yı her eklenti güncellemesinde derlemeniz gerekmez. Ancak yeni SDK yeteneği/bağımlılık gerekiyorsa APK güncellemesi gerekir.
+5. Uygulamada Yenile seçeneğine basın veya yeniden açın. APK'yı her eklenti güncellemesinde derlemeniz gerekmez. Ancak yeni SDK yeteneği/bağımlılık gerekiyorsa APK güncellemesi gerekir.
 6. Bölüm kaldırmak için ilgili içerik fonksiyonunu silin, VERSION artırıp yeniden paketleyin. Eklentiyi tamamen kaldırmak için dosyasını silin veya `ENABLED=False` yapıp indeksi yeniden üretin.
 
 ### İndeks (otomatik)
@@ -224,3 +240,10 @@ Bu V14 paketinde çevrimdışı Python fixture testleri vardır. Gerçek Android
 - `poster` her kartın gerçek HTTPS görsel URL’sidir. Dil bayrağı veya placeholder URL kullanılmaz. Son Bölümler yatay kaynak görselini, Diziler arşiv afişini döndürür; Android kartlarının boyutu ve oranı her bölümde mevcut SeriesScreen ile aynıdır. Kaynak görseli kırpma/sığdırma ayarı ortak görünüm tercihlerinden gelir.
 - Dizi ve anime detayları aynı XtreamSeriesEpisodeScreen bileşeniyle çizilir; eklenti bölümleri doğrudan Python sonucundan gelir, Xtream sunucusuna bölüm isteği gönderilmez.
 - `tag:ZeroExtensionImages` debug filtresi Coil görsel yükleme sonucunu ve hata nedenini gösterir (disk/bellek önbelleği dahil). `ZeroExtensions` yalnız mevcut gerçek HTTP logları için kalır. Sertifika geçerlilik hatalarında cihaz saatini kontrol edin; TLS doğrulamasını kapatmayın.
+
+### V23 — Sağlayıcıdan bağımsız Android motoru
+
+- APK içinde hazır sağlayıcı paketi veya siteye özel Kotlin kontrolü bulunmaz. İlk kurulumda GitHub bağlantısı gerekir. Daha önce indirilmiş geçerli paketler çevrimdışı önbellek olarak kullanılabilir. Başarılı depo yenilemesinde üyeliği GitHub indeksi belirler.
+- SDK 3 indeks ve paket biçimi aynı; yeni HTTP yetenekleri V23 ile gelir. Önceden yayımlanmış eklentileri sırf bu motor güncellemesi için yeniden sürümlemeye gerek yoktur.
+- Yeni eklenti: yalnız `plugins/siteadi.py` ekleyin, GitHub Actions `build.yml` çalıştırın; paket ve indeks otomatik üretilir, önceki paketler temizlenir. Mevcut eklentiyi düzenlerken VERSION artırın. Yeni SDK yeteneği, medya protokolü veya cihaz gereksinimi ortaya çıkarsa ayrıca uygulama güncellemesi gerekebilir.
+- Anizium V1 ve DiziBox V9 kaynakları değişmedi. Anizium son bölümler işlevi gerçek bölüm numarası içeren JSON örneği olmadan etkin değildir. Canlı API/oynatma doğrulanmamıştır.
