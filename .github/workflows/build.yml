@@ -1,0 +1,50 @@
+name: ZeroIPTV Eklentilerini Paketle
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: zeroiptv-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Depoyu indir
+        uses: actions/checkout@v4
+
+      - name: Python 3.11 kur
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Bagimliliklari kur
+        run: python -m pip install -r requirements.txt
+
+      - name: Eklenti paketlerini ve repo.tsv olustur
+        run: python build.py
+
+      - name: Cevrimdisi testleri calistir
+        run: python -m unittest -v test_plugins
+
+      - name: Paketleri GitHub'a kaydet
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -- repo.tsv packages/
+
+          if git diff --cached --quiet; then
+            echo "Degisiklik yok."
+            exit 0
+          fi
+
+          git commit -m "ZeroIPTV eklenti paketlerini guncelle"
+          git push origin "HEAD:${GITHUB_REF}"
