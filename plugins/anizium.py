@@ -1,5 +1,5 @@
 """ZeroIPTV SDK 3: Anizium JSON API (authorized access only).
-Port of the supplied Kotlin provider (F0Rextasy/bigbullapp-cs). Requires V22 API header support.
+Port of the supplied Kotlin provider (F0Rextasy/bigbullapp-cs). Requires V23 generic HTTP response support.
 """
 import json
 import re
@@ -10,7 +10,7 @@ from urllib.parse import urlencode, urlsplit, parse_qs, urljoin
 
 ID = "anizium"
 NAME = "Anizium"
-VERSION = 1
+VERSION = 2
 TYPE = "mixed"
 BASE_URL = "https://anizium.co"
 PREVIOUS_HOSTS = ()
@@ -67,6 +67,35 @@ def _cf_control(now_ms=None, nonce=None):
     return bytes(b ^ key[i % len(key)] for i, b in enumerate(message)).hex()
 
 
+def _api_error_hint(data):
+    """Report only fixed diagnostic categories; never expose response secrets."""
+    if not isinstance(data, dict):
+        return "JSON hata açıklaması bulunamadı"
+    values = []
+    for field in ("message", "error", "code", "detail", "reason", "error_description"):
+        value = data.get(field)
+        if isinstance(value, str):
+            values.append(value[:1000])
+        elif isinstance(value, dict):
+            values.extend(v[:1000] for k, v in value.items()
+                          if k in ("message", "code", "detail", "reason") and isinstance(v, str))
+    text = " ".join(values).casefold().replace("_", " ").replace("-", " ")
+    categories = (
+        (("premium", "subscription", "membership", "abonelik", "üyelik"), "Abonelik veya erişim izni gerekiyor olabilir"),
+        (("login", "sign in", "unauthenticated", "oturum aç", "giriş yap"), "Oturum veya kullanıcı girişi gerekli olabilir"),
+        (("expired", "timestamp", "nonce", "clock", "süresi dol", "zaman damgası"), "Sunucu zaman veya geçerlilik hatası bildiriyor"),
+        (("cf control", "invalid token", "invalid signature", "invalid key", "authentication", "token", "signature"), "Sunucu kimlik doğrulama hatası bildiriyor"),
+        (("forbidden", "permission", "access denied", "yetki", "erişim"), "Sunucu erişim iznini reddetti"),
+        (("unauthorized", "not authorized"), "Sunucu yetkilendirmeyi reddetti"),
+        (("not found", "bulunamadı"), "Sunucu kaynağı bulamadı"),
+        (("rate limit", "too many requests"), "Sunucu istek sınırı bildiriyor"),
+    )
+    for needles, hint in categories:
+        if any(needle in text for needle in needles):
+            return hint
+    return "Sunucu hata açıklaması döndürdü (güvenli kategori belirlenemedi)" if text else "JSON hata açıklaması bulunamadı"
+
+
 def _api(ctx, route, **params):
     if route not in ("/page/top", "/page/search", "/anime/get", "/anime/source"):
         raise ValueError("Geçersiz Anizium API yolu")
@@ -75,14 +104,20 @@ def _api(ctx, route, **params):
                "User-Agent": USER_AGENT, "Accept": "application/json"}
     operation = {"/page/top": "catalog", "/page/search": "search",
                  "/anime/get": "details", "/anime/source": "resolve"}[route]
-    response = ctx.get(url, headers=headers, operation=operation)
+    response = ctx.get(url, headers=headers, operation=operation, raise_for_status=False)
     # Do not consume unexpected redirect targets as API data.
     final = urlsplit(response.url)
     if final.scheme != "https" or final.hostname != "api.anizium.co" or final.port not in (None, 443):
         raise ValueError("Anizium API yönlendirmesi geçersiz")
-    data = json.loads(response.body)
-    if not isinstance(data, dict) or data.get("success") is False:
-        raise ValueError("Anizium API isteği başarısız")
+    status = int(response.status_code)
+    try:
+        data = json.loads(response.body)
+    except (TypeError, ValueError):
+        raise ValueError(f"Anizium {route}: HTTP {status} — JSON yanıtı okunamadı") from None
+    if not 200 <= status < 300 or (isinstance(data, dict) and data.get("success") is False):
+        raise ValueError(f"Anizium {route}: HTTP {status} — {_api_error_hint(data)}")
+    if not isinstance(data, dict):
+        raise ValueError(f"Anizium {route}: geçersiz JSON yanıtı")
     return data
 
 
