@@ -14,7 +14,6 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-
     steps:
       - name: Depoyu indir
         uses: actions/checkout@v4
@@ -33,18 +32,52 @@ jobs:
       - name: Cevrimdisi testleri calistir
         run: python -m unittest -v test_plugins
 
+      - name: Eski ve kaldirilan eklenti paketlerini temizle
+        shell: bash
+        run: |
+          python - <<'PYTHON'
+          from pathlib import Path
+          import hashlib
+          import re
+
+          rows = Path("repo.tsv").read_text(encoding="utf-8").splitlines()
+          if not rows or rows[0] != "ZEROIPTV-PYTHON-3":
+              raise SystemExit("Gecersiz repo.tsv")
+
+          keep = set()
+          for row in rows[1:]:
+              fields = row.split("\t")
+              if len(fields) != 9:
+                  raise SystemExit("Gecersiz repo.tsv satiri")
+              ident, version = fields[:2]
+              if not re.fullmatch(r"[a-z][a-z0-9_]{0,49}", ident) or not re.fullmatch(r"[1-9][0-9]*", version):
+                  raise SystemExit("Gecersiz eklenti kimligi veya surumu")
+              expected = f"packages/{ident}-{version}.zip"
+              if fields[7] != expected or expected in keep:
+                  raise SystemExit("Gecersiz veya tekrarlanan paket yolu")
+              path = Path(expected)
+              if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != fields[8]:
+                  raise SystemExit(f"Eksik veya hatali paket: {expected}")
+              keep.add(expected)
+
+          for path in Path("packages").glob("*.zip"):
+              if not re.fullmatch(r"[a-z][a-z0-9_]{0,49}-[1-9][0-9]*\.zip", path.name):
+                  continue
+              if path.as_posix() not in keep and path.is_file():
+                  path.unlink()
+                  print(f"Silindi: {path}")
+          print(f"Guncel paket sayisi: {len(keep)}")
+          PYTHON
+
       - name: Paketleri GitHub'a kaydet
         shell: bash
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git add -- repo.tsv packages/
-
+          git add -A -- repo.tsv packages/
           if git diff --cached --quiet; then
             echo "Degisiklik yok."
             exit 0
           fi
-
           git commit -m "ZeroIPTV eklenti paketlerini guncelle"
           git push origin "HEAD:${GITHUB_REF}"
