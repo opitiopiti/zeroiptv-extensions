@@ -5,7 +5,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 ID = "aniarsiv"
 NAME = "AniArşiv"
-VERSION = 1
+VERSION = 3
 TYPE = "series"
 BASE_URL = "https://aniarsiv.com"
 PREVIOUS_HOSTS = ()
@@ -107,11 +107,79 @@ def _cards(data):
     return list(cards.values())
 
 
+# Latest episodes are a bounded feed (not a paginated anime catalogue).
+LATEST_LIMIT = 48
+
+
+def _first_text(*values):
+    return next((text for value in values if (text := _text(value))), "")
+
+
+def _latest_rows(data):
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        for key in ("items", "episodes", "bolumler", "latest", "latest_episodes", "results", "data"):
+            value = data.get(key)
+            if isinstance(value, list):
+                return value
+            if isinstance(value, dict):
+                for child in ("items", "episodes", "bolumler", "results"):
+                    if isinstance(value.get(child), list):
+                        return value[child]
+    raise ValueError("AniArşiv: son bölümler JSON liste biçimi tanınmadı")
+
+
+def _latest_cards(data):
+    raw = _latest_rows(data)
+    cards = {}
+    for row in _objects(raw):
+        anime = row.get("anime") if isinstance(row.get("anime"), dict) else {}
+        episode = next((row[key] for key in ("episode", "bolum")
+                        if isinstance(row.get(key), dict)), {})
+        anime_slug = _first_text(anime.get("slug"), row.get("anime_slug"))
+        slug = _first_text(episode.get("slug"), row.get("bolum_slug"),
+                           row.get("episode_slug"), row.get("slug"))
+        if not SLUG.fullmatch(slug) or slug == anime_slug:
+            continue
+        title = _first_text(anime.get("baslik"), anime.get("title"), anime.get("name"),
+                            row.get("anime_baslik"), row.get("anime_adi"), row.get("anime_ad"),
+                            row.get("anime_title"), row.get("anime_name"), row.get("anime"),
+                            row.get("baslik"), row.get("title"))
+        if not title:
+            continue
+        number = next((n for value in (episode.get("index"), episode.get("number"),
+                      row.get("bolum_index"), row.get("episode_index"), row.get("bolum_no"),
+                      row.get("episode_number"), row.get("bolum_numarasi"), row.get("index"),
+                      row.get("number")) if (n := _positive(value))), 0)
+        poster = _poster(anime) or next((url for key in ("anime_cover_image", "anime_poster",
+                     "anime_resim", "anime_banner_image", "anime_image", "anime_cover", "poster")
+                     if (url := _https(row.get(key)))), "") or _poster(row)
+        path = "/bolum/" + slug
+        label = f"1. Sezon {number}. Bölüm" if number else _first_text(
+            episode.get("ad"), row.get("bolum_ad"), row.get("episode_title"), row.get("ad"), "Bölüm")
+        cards.setdefault(path, {"path": path, "title": title, "poster": poster,
+                                "label": label, "kind": "episode"})
+    if raw and not cards:
+        raise ValueError("AniArşiv: son bölümler alanları tanınmadı")
+    return list(cards.values())[:LATEST_LIMIT]
+
+
+def get_home(ctx, page=1):
+    page = _positive(page)
+    if not page:
+        raise ValueError("Geçersiz sayfa")
+    if page != 1:
+        return {"items": [], "next": False}
+    data = _api(ctx, "/api/episodes/latest", "catalog", limit=LATEST_LIMIT)
+    return {"items": _latest_cards(data), "next": False}
+
+
 def get_animes(ctx, page=1):
     page = _positive(page)
     if not page:
         raise ValueError("Geçersiz sayfa")
-    data = _api(ctx, "/api/animes", "catalog", page=page)
+    data = _api(ctx, "/api/animes", "catalog", sirala="yil_desc", page=page, limit=24)
     items = _cards(data)
     # Supplied Kotlin provider stops on the first empty page.
     return {"items": items, "next": bool(items)}
