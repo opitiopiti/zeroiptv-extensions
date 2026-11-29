@@ -10,7 +10,7 @@ import re
 # ================================================================
 ID = "dizibox"
 NAME = "DiziBox"
-VERSION = 9
+VERSION = 10
 TYPE = "series"
 BASE_URL = "https://www.dizibox.live"
 PREVIOUS_HOSTS = ("dizibox.live", "www.dizibox.live")
@@ -118,7 +118,18 @@ def cards(doc, base, card_selector, link_selector, title_selector, kind, label_s
         title = text(card.select_one(title_selector)) or text(a) or a.get("title", "")
         if not path or not title: continue
         label = " ".join(text(n) for n in card.select(label_selector)) if label_selector else ""
-        result.setdefault(path, dict(path=path, title=title, poster=poster(card, base, kind), label=label, kind=kind))
+        # Arşiv ve arama kartlarında ülke/yıl aynı custom-field içinde.
+        year = None
+        for icon in card.select(".custom-field .icon-globe"):
+            match = re.search(r"\b(?:19|20|21)\d{2}\b", text(icon.parent))
+            if match:
+                year = int(match.group())
+                break
+        item = dict(path=path, title=title, poster=poster(card, base, kind), label=label, kind=kind, year=year)
+        if kind == "episode":
+            item["season"] = number(r"(\d+)\.\s*Sezon", label) or number(r"(\d+)-sezon", path)
+            item["number"] = number(r"(\d+)\.\s*Bölüm", label) or number(r"(\d+)-bolum", path)
+        result.setdefault(path, item)
     return list(result.values())
 
 # ================================================================
