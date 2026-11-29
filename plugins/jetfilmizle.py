@@ -1,0 +1,316 @@
+"""JetFilmizle — ZeroIPTV SDK 3. Authorized sources, subtitle group only."""
+import json
+import re
+from urllib.parse import quote, urlencode, urljoin, urlsplit
+from bs4 import BeautifulSoup
+
+ID = "jetfilmizle"
+NAME = "JetFilmizle"
+VERSION = 1
+TYPE = "movie"
+BASE_URL = "https://jetfilmizle.app"
+PREVIOUS_HOSTS = ("jetfilmizle.tv", "jetfilmizle.com", "jetfilmizle.now")
+ENABLED = True
+
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+      "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+HOSTS = {urlsplit(BASE_URL).hostname, *PREVIOUS_HOSTS}
+MAX_SOURCES = 6
+
+
+def _https(value, base=BASE_URL + "/"):
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    try:
+        u = urljoin(base, value.strip())
+        p = urlsplit(u)
+        if (p.scheme == "https" and p.hostname and not p.username and not p.password
+                and p.port in (None, 443) and not any(ord(c) < 32 for c in u)):
+            return u
+    except ValueError:
+        pass
+    return ""
+
+
+def _path(value):
+    u = _https(value)
+    p = urlsplit(u)
+    if p.hostname in HOSTS and re.fullmatch(r"/film/[A-Za-z0-9_%-]+/?", p.path):
+        return p.path.rstrip("/") + "/"
+    return ""
+
+
+def _film_url(path):
+    if not isinstance(path, str) or not path.startswith("/film/") or not _path(path):
+        raise ValueError("JetFilmizle: geçersiz film yolu")
+    return BASE_URL + _path(path)
+
+
+def _get(ctx, url, operation, referer=None, data=None):
+    headers = {"User-Agent": UA, "Accept": "text/html,application/json,*/*",
+               "Referer": referer or BASE_URL + "/"}
+    if data is None:
+        r = ctx.get(url, headers=headers, operation=operation, raise_for_status=False)
+    else:
+        headers["X-Requested-With"] = "XMLHttpRequest"
+        r = ctx.post(url, data=data, headers=headers, operation=operation, raise_for_status=False)
+    status = int(r.status_code)
+    if status in (401, 403, 429):
+        raise PermissionError(f"JetFilmizle: HTTP {status} — kaynak erişimi reddedildi veya sınırlandı")
+    if not 200 <= status < 300:
+        raise ValueError(f"JetFilmizle: HTTP {status}")
+    return r
+
+
+def _doc(ctx, url, operation):
+    r = _get(ctx, url, operation)
+    if urlsplit(r.url).hostname not in HOSTS:
+        raise ValueError("JetFilmizle: beklenmeyen site yönlendirmesi")
+    return BeautifulSoup(r.body, "html.parser"), r.url
+
+
+def _year(value):
+    m = re.search(r"\b(19\d{2}|20\d{2}|21\d{2})\b", str(value or ""))
+    return int(m.group(1)) if m else None
+
+
+def _meta(doc, selector):
+    el = doc.select_one(selector)
+    return str(el.get("content", "")).strip() if el else ""
+
+
+def _poster(card, base):
+    img = card.select_one("img")
+    if img:
+        for key in ("data-src", "data-lazy-src", "data-original", "src"):
+            raw = img.get(key, "")
+            if not raw or raw.startswith("data:") or "placeholder" in raw.lower():
+                continue
+            u = _https(raw, base)
+            if u:
+                return u
+    return ""
+
+
+def _cards(doc, base):
+    items, seen = [], set()
+    for card in doc.select("div.film-card"):
+        a = card.select_one('a[href*="/film/"]')
+        path = _path(_https(a.get("href", ""), base)) if a else ""
+        h = card.select_one("h3.fc-title")
+        title = h.get_text(" ", strip=True) if h else (a.get("title", "").split(" Full")[0].strip() if a else "")
+        if not path or not title or path in seen:
+            continue
+        # Only use explicit language metadata, never infer it from a movie title.
+        lang = str(card.get("data-player-group", "") or card.get("data-language", "")).strip().lower()
+        if lang in ("dublaj", "dub", "dubbed", "türkçe dublaj"):
+            continue
+        y = card.select_one("span.fc-year")
+        items.append({"path": path, "title": title, "poster": _poster(card, base),
+                      "kind": "movie", "year": _year(y.get_text(strip=True) if y else "")})
+        seen.add(path)
+    if not doc.select("div.film-card"):
+        # Empty search and missing page can be real, but block pages are not.
+        text = doc.get_text(" ", strip=True).lower()
+        if not any(x in text for x in ("film bulunamadı", "sonuç bulunamadı", "kayıt bulunamadı", "arama sonucu")):
+            raise ValueError("JetFilmizle: film kartları bulunamadı; site yanıtını kontrol edin")
+    return items
+
+
+def _catalog(ctx, page):
+    page = int(page)
+    if page < 1:
+        raise ValueError("JetFilmizle: geçersiz sayfa")
+    doc, base = _doc(ctx, f"{BASE_URL}/filmler/sayfa-{page}", "catalog")
+    items = _cards(doc, base)
+    return {"items": items, "next": bool(doc.select("div.film-card"))}
+
+
+def get_home(ctx, page=1):
+    return _catalog(ctx, page)
+
+
+def get_movies(ctx, page=1):
+    return _catalog(ctx, page)
+
+
+def search(ctx, query):
+    if not str(query).strip():
+        return {"items": [], "next": False}
+    doc, base = _doc(ctx, BASE_URL + "/arama?" + urlencode({"q": str(query).strip()}), "search")
+    return {"items": _cards(doc, base), "next": False}
+
+
+def _subtitle_buttons(doc):
+    for group in doc.select("div.player-sources-group"):
+        if str(group.get("data-player-group", "")).strip().lower() != "altyazili":
+            continue
+        for button in group.select("button.player-source-btn[data-source-index]"):
+            index = str(button.get("data-source-index", "")).strip()
+            if index:
+                yield index
+
+
+def get_details(ctx, path):
+    doc, base = _doc(ctx, _film_url(path), "details")
+    h = doc.select_one("h1")
+    title = " ".join(str(s).strip() for s in h.find_all(string=True, recursive=False) if str(s).strip()) if h else ""
+    title = title or _meta(doc, 'meta[property="og:title"]').split(" (")[0].strip()
+    if not title:
+        raise ValueError("JetFilmizle: film başlığı bulunamadı")
+    if not any(_subtitle_buttons(doc)):
+        raise ValueError("JetFilmizle: Türkçe altyazılı kaynak bulunamadı")
+    return {"path": _path(path), "title": title,
+            "poster": _https(_meta(doc, 'meta[property="og:image"]'), base),
+            "plot": _meta(doc, 'meta[name="description"]'), "episodes": [], "complete": True}
+
+
+def _media(url, referer, subtitles=None, mime=None):
+    url = _https(url, referer)
+    if not url:
+        return None
+    path = urlsplit(url).path.lower()
+    mime = mime or ("application/x-mpegURL" if path.endswith(".m3u8") else
+                    "video/mp4" if path.endswith(".mp4") else None)
+    if not mime:
+        return None
+    headers = {"User-Agent": UA, "Referer": referer, "Accept": "*/*"}
+    return {"url": url, "mimeType": mime, "headers": dict(headers),
+            "manifestHeaders": dict(headers), "subtitles": subtitles or []}
+
+
+def _tracks(rows, base):
+    out, seen = [], set()
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or str(row.get("kind", "captions")).lower() not in ("captions", "subtitles"):
+            continue
+        url = _https(row.get("file") or row.get("url"), base)
+        label = str(row.get("label") or row.get("language") or "").strip()
+        if not url or url in seen:
+            continue
+        path = urlsplit(url).path.lower()
+        mime = "text/vtt" if path.endswith(".vtt") else "application/x-subrip" if path.endswith(".srt") else None
+        if not mime:
+            continue
+        seen.add(url)
+        lang = "tr" if label.lower() in ("türkçe", "turkish", "tr", "tur") else "en" if label.lower() in ("english", "en", "ingilizce", "eng") else "und"
+        out.append({"url": url, "label": label or "Altyazı", "language": lang, "mimeType": mime})
+    return out
+
+
+def _playerx(ctx, url, referer):
+    r = _get(ctx, url, "extractor", referer)
+    text = r.text
+    m = re.search(r"\bvar\s+initialPlayback\s*=\s*", text)
+    if not m:
+        return None
+    try:
+        config, _ = json.JSONDecoder().raw_decode(text[m.end():].lstrip())
+    except ValueError:
+        return None
+    if not isinstance(config, dict):
+        return None
+    rows = config.get("sources") or []
+    root = "https://playerx.info/"
+    tracks = _tracks(config.get("tracks"), root)
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        file = row.get("file")
+        mime = "video/mp4" if isinstance(file, str) and urlsplit(file).path.lower().endswith(".mp4") else "application/x-mpegURL"
+        result = _media(file, root, tracks, mime)
+        if result:
+            return result
+    return None
+
+
+def _script_value(text, name):
+    match = re.search(r"\b" + re.escape(name) + r"\s*=\s*(['\"])(.*?)\1", text)
+    return match.group(2).replace("\\/", "/") if match else ""
+
+
+def _json_response(response):
+    try:
+        value = json.loads(response.body)
+    except (ValueError, TypeError):
+        raise ValueError("JetFilmizle: oynatıcı JSON yanıtı okunamadı") from None
+    if not isinstance(value, dict):
+        raise ValueError("JetFilmizle: oynatıcı yanıtı geçersiz")
+    return value
+
+
+def _vip(ctx, url, referer):
+    html = _get(ctx, url, "extractor", referer).text
+    base = _https(_script_value(html, "WORKER_URL"), url).rstrip("/") if _script_value(html, "WORKER_URL") else ""
+    video_id = _script_value(html, "VIDEO_ID")
+    pub_id = _script_value(html, "PUB_ID")
+    publisher_id = _script_value(html, "PUBLISHER_ID")
+    if not base or not (pub_id or video_id):
+        return None
+    if pub_id:
+        route = "/api/stream?" + urlencode({"pubId": pub_id, "title": video_id or pub_id, "publisherId": publisher_id})
+    else:
+        route = "/api/video?" + urlencode({"id": video_id})
+    data = _json_response(_get(ctx, base + route, "extractor", url))
+    hls = data.get("hlsSource")
+    if isinstance(hls, dict):
+        result = _media(hls.get("file"), base + "/", mime="application/x-mpegURL")
+        if result:
+            return result
+    for row in data.get("mp4Sources") or []:
+        if isinstance(row, dict):
+            result = _media(row.get("file"), base + "/", mime="video/mp4")
+            if result:
+                return result
+    return None
+
+
+def _go(ctx, url, referer):
+    html = _get(ctx, url, "extractor", referer).text
+    worker = _script_value(html, "WORKER_BASE")
+    base = _https(worker, url).rstrip("/") if worker else ""
+    match = re.search(r"\bVIDEO_ID\s*=\s*(\d+)", html)
+    if not base or not match:
+        return None
+    video = base + "/v/" + quote(match.group(1), safe="")
+    data = _json_response(_get(ctx, video + "/info", "extractor", url))
+    values = data.get("qualities") or []
+    qualities = sorted({int(x) for x in values if str(x).isdigit() and 0 < int(x) <= 4320}, reverse=True)
+    return _media(video + ("?" + urlencode({"q": qualities[0]}) if qualities else ""), base + "/", mime="video/mp4")
+
+
+def _resolve_player(ctx, url, referer):
+    direct = _media(url, referer)
+    if direct:
+        return direct
+    host = urlsplit(url).hostname
+    if host == "playerx.info":
+        return _playerx(ctx, url, referer)
+    if host == "videopark.top" and urlsplit(url).path.startswith("/vip/"):
+        return _vip(ctx, url, referer)
+    if host == "videopark.top" and urlsplit(url).path.startswith("/go/"):
+        return _go(ctx, url, referer)
+    # Other extractors may require separate authorization or undocumented APIs.
+    # Do not substitute a different CDN or reuse a third-party player key.
+    return None
+
+
+def resolve(ctx, path):
+    doc, film_url = _doc(ctx, _film_url(path), "resolve")
+    fid = doc.select_one('input[name="film_id"]')
+    film_id = str(fid.get("value", "")).strip() if fid else ""
+    if not film_id:
+        raise ValueError("JetFilmizle: film_id bulunamadı")
+    indices = list(dict.fromkeys(_subtitle_buttons(doc)))[:MAX_SOURCES]
+    if not indices:
+        raise ValueError("JetFilmizle: Türkçe altyazılı kaynak bulunamadı")
+    for index in indices:
+        r = _get(ctx, BASE_URL + "/jetplayer", "resolve", film_url,
+                 {"film_id": film_id, "source_index": index, "player_type": "altyazili"})
+        iframe = BeautifulSoup(r.body, "html.parser").select_one("iframe[src]")
+        player = _https(iframe.get("src"), film_url) if iframe else ""
+        if player:
+            result = _resolve_player(ctx, player, film_url)
+            if result:
+                return result
+    raise ValueError("JetFilmizle: desteklenen altyazılı video kaynağı bulunamadı")
