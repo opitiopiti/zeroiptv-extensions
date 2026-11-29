@@ -26,7 +26,7 @@ class FakeContext:
         self.calls.append((url, kw))
         data = self.pages[url]
         if isinstance(data, Exception): raise data
-        return SimpleNamespace(url=url, body=data, content_type='text/html')
+        return SimpleNamespace(url=url, body=data, content_type='text/html', status_code=200)
 
 class PluginTests(unittest.TestCase):
     @classmethod
@@ -182,6 +182,27 @@ class AniziumTests(unittest.TestCase):
         self.assertEqual(result['headers']['Referer'],'https://x.anizium.co/')
         self.assertNotIn('Cf-Control',result['headers'])
         self.assertEqual(ctx.calls[0][1]['operation'],'resolve')
+
+    def test_401_reports_safe_category_and_no_retry(self):
+        calls = []
+        def get(url, **kw):
+            calls.append((url, kw))
+            return SimpleNamespace(url=url, status_code=401, body=self.json.dumps({"message": "Invalid token: PRIVATE_VALUE"}))
+        with self.assertRaisesRegex(ValueError, r"/anime/source: HTTP 401.*kimlik doğrulama") as error:
+            self.p.resolve(SimpleNamespace(get=get), '/watch/sample?season=2&episode=8')
+        self.assertNotIn("PRIVATE_VALUE", str(error.exception))
+        self.assertEqual(len(calls), 1)
+        self.assertIs(calls[0][1]['raise_for_status'], False)
+
+    def test_401_non_json(self):
+        ctx = SimpleNamespace(get=lambda url, **kw: SimpleNamespace(url=url, status_code=401, body='<html>denied</html>'))
+        with self.assertRaisesRegex(ValueError, r"HTTP 401.*JSON"):
+            self.p.resolve(ctx, '/watch/sample?season=1&episode=1')
+
+    def test_api_denial_even_with_200(self):
+        ctx = self.ctx({'/anime/source?id=sample&site=main&season=1&episode=1':{'success':False,'error':{'message':'login required'}}})
+        with self.assertRaisesRegex(ValueError, 'HTTP 200.*Oturum'):
+            self.p.resolve(ctx, '/watch/sample?season=1&episode=1')
 
     def test_invalid_episode_rejected(self):
         ctx=self.ctx({})
