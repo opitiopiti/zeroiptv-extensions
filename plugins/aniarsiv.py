@@ -1,0 +1,220 @@
+"""AniArşiv — ZeroIPTV SDK 3. JSON API, authorized media only."""
+import json
+import re
+from urllib.parse import quote, urlencode, urlsplit
+
+ID = "aniarsiv"
+NAME = "AniArşiv"
+VERSION = 1
+TYPE = "series"
+BASE_URL = "https://aniarsiv.com"
+PREVIOUS_HOSTS = ()
+ENABLED = True
+
+USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+              "AppleWebKit/537.36 (KHTML, like Gecko) "
+              "Chrome/131.0.0.0 Safari/537.36")
+API_HEADERS = {"User-Agent": USER_AGENT, "Accept": "application/json, text/plain, */*",
+               "Referer": BASE_URL + "/"}
+MAX_LINKS = 12
+SLUG = re.compile(r"[A-Za-z0-9_-]{1,512}")
+
+
+def _text(value):
+    return value.strip() if isinstance(value, str) else str(value) if type(value) is int else ""
+
+
+def _objects(value):
+    return [x for x in value if isinstance(x, dict)] if isinstance(value, list) else []
+
+
+def _positive(value):
+    try:
+        n = int(value) if not isinstance(value, (bool, float)) else 0
+        return n if 0 < n <= 2147483647 else 0
+    except (ValueError, TypeError):
+        return 0
+
+
+def _https(value):
+    if not isinstance(value, str):
+        return ""
+    value = value.strip()
+    try:
+        p = urlsplit(value)
+        if (p.scheme == "https" and p.hostname and not p.username and not p.password
+                and p.port in (None, 443) and not any(ord(c) < 32 for c in value)):
+            return value
+    except ValueError:
+        pass
+    return ""
+
+
+def _json(ctx, url, operation):
+    response = ctx.get(url, headers=dict(API_HEADERS), operation=operation, raise_for_status=False)
+    final = urlsplit(response.url)
+    expected = urlsplit(url)
+    if final.scheme != "https" or final.hostname != expected.hostname or final.port not in (None, 443):
+        raise ValueError("AniArşiv: beklenmeyen API yönlendirmesi")
+    status = int(response.status_code)
+    if status in (401, 403):
+        raise ValueError(f"AniArşiv: HTTP {status} — erişim yetkisi gerekli veya reddedildi")
+    if not 200 <= status < 300:
+        raise ValueError(f"AniArşiv: API HTTP {status}")
+    try:
+        data = json.loads(response.body)
+    except (ValueError, TypeError):
+        raise ValueError("AniArşiv: JSON yanıtı okunamadı") from None
+    if isinstance(data, dict) and (data.get("isError") is True or data.get("success") is False):
+        raise ValueError("AniArşiv: API isteği reddedildi")
+    return data
+
+
+def _api(ctx, route, operation, **params):
+    return _json(ctx, BASE_URL + route + ("?" + urlencode(params) if params else ""), operation)
+
+
+def _poster(item):
+    for key in ("cover_image", "banner_image", "resim"):
+        url = _https(item.get(key))
+        if url:
+            return url
+    return ""
+
+
+def _slug(path, route):
+    if not isinstance(path, str) or not path.startswith("/" + route + "/"):
+        raise ValueError("AniArşiv: geçersiz içerik yolu")
+    slug = path[len(route)+2:]
+    if not SLUG.fullmatch(slug):
+        raise ValueError("AniArşiv: geçersiz içerik kimliği")
+    return slug
+
+
+def _cards(data):
+    raw = data if isinstance(data, list) else data.get("items") if isinstance(data, dict) else None
+    if not isinstance(raw, list):
+        raise ValueError("AniArşiv: katalog yanıtı eksik")
+    cards = {}
+    for item in _objects(raw):
+        slug, title = _text(item.get("slug")), _text(item.get("baslik"))
+        if SLUG.fullmatch(slug) and title:
+            path = "/anime/" + slug
+            cards.setdefault(path, {"path": path, "title": title, "poster": _poster(item),
+                                    "label": _text(item.get("yil")), "kind": "series"})
+    if raw and not cards:
+        raise ValueError("AniArşiv: katalog kartları okunamadı")
+    return list(cards.values())
+
+
+def get_animes(ctx, page=1):
+    page = _positive(page)
+    if not page:
+        raise ValueError("Geçersiz sayfa")
+    data = _api(ctx, "/api/animes", "catalog", page=page)
+    items = _cards(data)
+    # Supplied Kotlin provider stops on the first empty page.
+    return {"items": items, "next": bool(items)}
+
+
+def search(ctx, query):
+    query = query.strip()
+    if not query:
+        return {"items": [], "next": False}
+    return {"items": _cards(_api(ctx, "/api/animes", "search", q=query)), "next": False}
+
+
+def get_details(ctx, path):
+    slug = _slug(path, "anime")
+    data = _api(ctx, "/api/anime/" + quote(slug, safe=""), "details")
+    if not isinstance(data, dict):
+        raise ValueError("AniArşiv: detay yanıtı geçersiz")
+    title = _text(data.get("baslik")) or _text(data.get("ingilizce"))
+    if not title or not isinstance(data.get("bolumler"), list):
+        raise ValueError("AniArşiv: detay veya bölüm listesi eksik")
+    episodes = {}
+    for index, item in enumerate(_objects(data["bolumler"]), 1):
+        ep = _text(item.get("slug"))
+        if not SLUG.fullmatch(ep):
+            continue
+        number = _positive(item.get("index")) or index
+        ep_path = "/bolum/" + ep
+        episodes.setdefault(ep_path, {"path": ep_path, "title": _text(item.get("ad")) or f"Bölüm {number}",
+                                      "season": 1, "number": number})
+    if not episodes:
+        raise ValueError("AniArşiv: oynatılabilir bölüm listesi bulunamadı")
+    return {"path": path, "title": title, "poster": _poster(data), "plot": _text(data.get("ozet")),
+            "episodes": sorted(episodes.values(), key=lambda x: x["number"]), "complete": True}
+
+
+def _mime(url):
+    path = urlsplit(url).path.lower()
+    if path.endswith(".m3u8"):
+        return "application/x-mpegURL"
+    if path.endswith(".mp4"):
+        return "video/mp4"
+    return ""
+
+
+def _media(url, referer, mime=""):
+    headers = {"User-Agent": USER_AGENT, "Referer": referer}
+    return {"url": url, "mimeType": _mime(url) or mime, "headers": dict(headers),
+            "manifestHeaders": dict(headers), "subtitles": []}
+
+
+def _quality(label):
+    match = re.search(r"(?<!\d)(2160|1440|1080|720|480|360|240)(?!\d)", _text(label))
+    return int(match.group(1)) if match else 0
+
+
+def _tau(ctx, embed):
+    parsed = urlsplit(embed)
+    if parsed.hostname not in ("tau-video.xyz", "www.tau-video.xyz"):
+        return None
+    match = re.fullmatch(r"/embed/([A-Za-z0-9_-]{1,512})/?", parsed.path)
+    if not match:
+        return None
+    data = _json(ctx, "https://tau-video.xyz/api/video/" + quote(match.group(1), safe=""), "extractor")
+    if not isinstance(data, dict):
+        return None
+    links = [(_https(item.get("url")), _quality(item.get("label"))) for item in _objects(data.get("urls"))]
+    links = [(url, quality) for url, quality in links if url]
+    if not links:
+        return None
+    url, _ = max(links, key=lambda item: (item[1], _mime(item[0]) == "application/x-mpegURL"))
+    return _media(url, embed)
+
+
+def resolve(ctx, path):
+    slug = _slug(path, "bolum")
+    data = _api(ctx, "/api/bolum/" + quote(slug, safe=""), "resolve")
+    if not isinstance(data, dict):
+        raise ValueError("AniArşiv: bölüm yanıtı geçersiz")
+    cdn = data.get("cdn_video")
+    if isinstance(cdn, dict) and not cdn.get("is_short", False):
+        url = _https(cdn.get("video_url"))
+        if url:
+            return _media(url, BASE_URL + "/", "video/mp4")
+    seen = set()
+    direct = []
+    tau_error = None
+    for item in _objects(data.get("links"))[:MAX_LINKS]:
+        url = _https(item.get("url"))
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        if _mime(url):
+            direct.append((url, _quality(item.get("player"))))
+        elif urlsplit(url).hostname in ("tau-video.xyz", "www.tau-video.xyz"):
+            try:
+                result = _tau(ctx, url)
+                if result:
+                    return result
+            except (ValueError, OSError) as error:
+                tau_error = error
+    if direct:
+        url, _ = max(direct, key=lambda item: item[1])
+        return _media(url, BASE_URL + "/")
+    if tau_error:
+        raise tau_error
+    raise ValueError("AniArşiv: desteklenen oynatılabilir HTTPS kaynak bulunamadı")
