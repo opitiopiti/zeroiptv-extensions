@@ -139,6 +139,20 @@ class JetFilmizleDubTests(unittest.TestCase):
         self.assertEqual(len(ctx.calls),1)
         self.assertEqual(ctx.resolvers,[])
 
+    def test_domestic_sibling_tab_uses_dub_transport(self):
+        p = self.plugin
+        html = self.html('<div class="player-sources"><div class="player-type-row"><button class="player-type-btn" data-player-type="dublaj"><i></i> Yerli Film </button></div><div class="player-sources-group" data-player-group="dublaj"><button class="player-source-btn" data-source-index="0">Vip</button></div></div>')
+        ctx = Context({self.film:html})
+        rows = p.get_sources(ctx,self.path)
+        self.assertEqual([(r['name'],r['language'],r['player_type'],r['key']) for r in rows], [('Vip (YERLİ)','local','dublaj','jet:dublaj:0')])
+        self.assertEqual(len(ctx.calls),1)
+
+    def test_sibling_tabs_keep_dub_and_sub_separate(self):
+        p = self.plugin
+        html = self.html('<nav>Yerli Film</nav><div class="player-sources"><div class="player-type-row"><button class="player-type-btn" data-player-type="dublaj">Türkçe Dublaj</button><button class="player-type-btn" data-player-type="altyazili">Türkçe Altyazılı</button></div>' + self.group('dublaj','',[0]) + self.group('altyazili','',[0]) + '</div>')
+        ctx = Context({self.film:html})
+        self.assertEqual([(r['language'],r['player_type']) for r in p.get_sources(ctx,self.path)], [('dub','dublaj'),('sub','altyazili')])
+
     def test_selected_dub_only_posts_one_source(self):
         p = self.plugin
         ctx = Context({self.film:self.html(self.group('altyazili','Altyazılı',[0]),self.group('dublaj','Dublaj',[0]))})

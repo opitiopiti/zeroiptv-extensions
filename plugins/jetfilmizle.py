@@ -6,7 +6,7 @@ from bs4 import BeautifulSoup
 
 ID = "jetfilmizle"
 NAME = "JetFilmizle"
-VERSION = 6
+VERSION = 7
 TYPE = "movie"
 BASE_URL = "https://jetfilmizle.app"
 PREVIOUS_HOSTS = ("jetfilmizle.tv", "jetfilmizle.com", "jetfilmizle.now")
@@ -190,6 +190,17 @@ def _source_buttons(doc):
         if code not in ALLOWED_PLAYER_GROUPS:
             continue
         labels = _visible_labels(group, group=True)
+        # The language tab is a sibling of the source group, not a child.
+        # Match its transport code within the same player only. A domestic
+        # tab may be labelled "Yerli Film" while its POST code is "dublaj".
+        container = group.find_parent(class_="player-sources")
+        if container is not None:
+            for tab in container.select("button.player-type-btn[data-player-type]"):
+                if str(tab.get("data-player-type", "")).strip().lower() != player_type.lower():
+                    continue
+                label = _language_label(tab.get_text(" ", strip=True))
+                if label:
+                    labels.add(label)
         # Domestic films can use the same transport code as dubbed movies.
         if code == "yerli" or "yerli" in labels:
             language = "local"
