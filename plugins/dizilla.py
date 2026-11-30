@@ -12,7 +12,7 @@ from bs4 import BeautifulSoup
 
 ID = "dizilla"
 NAME = "Dizilla"
-VERSION = 1
+VERSION = 2
 TYPE = "series"
 BASE_URL = "https://dizilla.la"
 
@@ -29,7 +29,7 @@ ENABLED = True
 # SETTINGS
 # ============================================================
 
-PLAYER_REFERER = "https://dizilla.now/"
+PLAYER_REFERER = BASE_URL + "/"
 
 HEADERS = {
     "User-Agent": (
@@ -288,8 +288,9 @@ def _episodes(series):
                 "name": title,
                 "path": path,
                 "url": path,
-                "season": season_number,
+                "season": int(season_number),
                 "episode": episode_number,
+                "number": int(episode_number),
                 "kind": "episode",
             })
 
@@ -302,77 +303,46 @@ def _episodes(series):
 # HOME
 # ============================================================
 
-def get_home(ctx, section):
-    """
-    section boşsa kategori listesini döndürür.
-    section doluysa seçilen kategori sayfasını döndürür.
-    """
-
-    if section:
-        selected = None
-
-        for name, path in ROWS:
-            if section == name or section == path:
-                selected = (name, path)
-                break
-
-        if selected is None:
-            url = _absolute(section)
-        else:
-            url = _absolute(selected[1])
-
-        response = _get(ctx, url)
-        items = _cards(response.text)
-
-        return [{
-            "title": "Diziler",
-            "items": items,
-        }]
-
-    return [
-        {
-            "title": name,
-            "path": path,
-            "url": _absolute(path),
-            "kind": "category",
-        }
-        for name, path in ROWS
-    ]
+def get_home(ctx, page=1):
+    if page != 1:
+        return {"items": [], "next": False}
+    soup = BeautifulSoup(_get(ctx, BASE_URL + "/").text, "html.parser")
+    items = []
+    for card in soup.select('section[aria-labelledby="h-week"] li a[href]'):
+        path = _absolute(card.get("href"))
+        label = card.get("aria-label", "").split(", ")
+        if len(label) < 2 or not path:
+            continue
+        items.append({"title": label[0], "label": label[1], "path": path,
+                      "poster": _image_url(card.select_one("img")), "kind": "episode"})
+    if not items:
+        raise ValueError("Dizilla: Güncel bölümler bulunamadı")
+    return {"items": items, "next": False}
 
 
-# ============================================================
-# SERIES / CATEGORY PAGE
-# ============================================================
-
-def get_series(ctx, path):
-    url = _absolute(path)
-    response = _get(ctx, url)
-    items = _cards(response.text)
-
-    return [{
-        "title": "Diziler",
-        "items": items,
-    }]
+def _catalog(ctx, route, page):
+    url = BASE_URL + route + (f"?page={page}" if page > 1 else "")
+    html = _get(ctx, url).text
+    items = _cards(html)
+    if not items:
+        raise ValueError(f"Dizilla: katalog kartları bulunamadı: {route}, page={page}")
+    soup = BeautifulSoup(html, "html.parser")
+    return {"items": items, "next": bool(soup.select_one('a[rel="next"]'))}
 
 
-# ============================================================
-# SEARCH
-# ============================================================
+def get_series(ctx, page=1):
+    return _catalog(ctx, "/yabanci-dizi-izle", page)
+
+
+def get_animes(ctx, page=1):
+    return _catalog(ctx, "/anime-izle", page)
+
 
 def search(ctx, query):
     query = str(query or "").strip()
-
     if not query:
-        return []
-
-    url = (
-        BASE_URL.rstrip("/")
-        + "/ara?q="
-        + quote(query)
-    )
-
-    response = _get(ctx, url)
-    return _cards(response.text)
+        return {"items": [], "next": False}
+    return {"items": _cards(_get(ctx, BASE_URL + "/ara?q=" + quote(query)).text), "next": False}
 
 
 # ============================================================
@@ -386,6 +356,11 @@ def get_details(ctx, path):
 
     soup = BeautifulSoup(html, "html.parser")
     data = _jsonld_series(html) or {}
+    if not data:
+        series_link = soup.select_one('a.pvr-show[href], a[href^="/dizi/"]')
+        if series_link and re.search(r"-sezon-\d+-bolum", url):
+            return get_details(ctx, _absolute(series_link.get("href")))
+        raise ValueError("Dizilla: dizi detay verisi bulunamadı")
 
     title = (
         data.get("name")
@@ -489,6 +464,7 @@ def get_details(ctx, path):
         "actors": actors,
         "seasons": seasons,
         "episodes": episodes,
+        "complete": bool(episodes),
         "similar": similar,
         "trailers": trailers,
     }
