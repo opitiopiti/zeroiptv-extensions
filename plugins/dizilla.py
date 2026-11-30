@@ -17,9 +17,9 @@ TYPE = "series"
 BASE_URL = "https://dizilla.la"
 
 PREVIOUS_HOSTS = [
-    "https://dizilla.nl",
-    "https://dizilla.club",
-    "https://dizilla.la",
+    "dizilla.nl",
+    "dizilla.club",
+    "dizilla.la",
 ]
 
 ENABLED = True
