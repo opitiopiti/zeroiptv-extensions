@@ -4,7 +4,7 @@ import re
 from urllib.parse import urlparse
 
 ID = "pichive"
-VERSION = 2
+VERSION = 3
 ENABLED = True
 
 HOST = "four.pichive.online"
@@ -62,7 +62,11 @@ def resolve(ctx, source):
         headers=HEADERS,
         referer=referer,
         operation="extractor",
+        raise_for_status=False,
     )
+
+    if not 200 <= response.status_code < 300:
+        raise RuntimeError(f"Pichive: iframe HTTP {response.status_code}; authorized access required")
 
     config = _extract_config(response.text)
 
