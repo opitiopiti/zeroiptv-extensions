@@ -1,51 +1,37 @@
 
 import json
 import re
+from urllib.parse import urlparse
 
 ID = "pichive"
 VERSION = 1
 ENABLED = True
 
+HOST = "four.pichive.online"
 
-def resolve(ctx, source):
-    """
-    Pichive embed extractor.
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/156.0.0.0 Safari/537.36"
+    ),
+    "Accept": (
+        "text/html,application/xhtml+xml,application/xml;q=0.9,"
+        "*/*;q=0.8"
+    ),
+    "Accept-Language": "tr-TR,tr;q=0.9,en;q=0.8",
+}
 
-    source:
-        {
-            "url": "https://four.pichive.online/iframe.php?v=...",
-            "referer": "https://dizilla.la/"
-        }
-    """
 
-    url = source.get("url")
-    referer = source.get("referer")
+def _valid_host(url):
+    try:
+        host = (urlparse(url).hostname or "").lower()
+        return host == HOST or host.endswith(".pichive.online")
+    except Exception:
+        return False
 
-    if not url:
-        raise ValueError("Pichive: source URL is missing")
 
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) "
-            "Chrome/156.0.0.0 Safari/537.36"
-        ),
-        "Accept": (
-            "text/html,application/xhtml+xml,application/xml;q=0.9,"
-            "*/*;q=0.8"
-        ),
-        "Accept-Language": "tr-TR,tr;q=0.9,en;q=0.8",
-    }
-
-    response = ctx.get(
-        url,
-        referer=referer,
-        headers=headers,
-        operation="extract",
-    )
-
-    html = response.text
-
+def _extract_config(html):
     match = re.search(
         r"window\.NP_CONFIG\s*=\s*(\{.*?\});",
         html,
@@ -53,39 +39,84 @@ def resolve(ctx, source):
     )
 
     if not match:
-        raise ValueError("Pichive: NP_CONFIG not found")
+        return None
 
     try:
-        config = json.loads(match.group(1))
-    except json.JSONDecodeError as exc:
-        raise ValueError(
-            "Pichive: invalid NP_CONFIG JSON"
-        ) from exc
+        return json.loads(match.group(1))
+    except (ValueError, TypeError):
+        return None
 
-    # Protected gate: do not attempt to generate or bypass its token.
+
+def resolve(ctx, source):
+    url = source.get("url")
+    referer = source.get("referer")
+
+    if not url:
+        raise ValueError("Pichive: URL missing")
+
+    if not _valid_host(url):
+        raise ValueError("Pichive: unsupported host")
+
+    response = ctx.get(
+        url,
+        headers=HEADERS,
+        referer=referer,
+        operation="extract",
+    )
+
+    config = _extract_config(response.text)
+
+    if not config:
+        raise ValueError("Pichive: NP_CONFIG not found")
+
+    # Do not attempt to bypass a protected player gate.
     if config.get("gate"):
         raise RuntimeError(
-            "Pichive: this embed requires a protected gate "
-            "that this extractor does not bypass"
+            "Pichive: protected player gate detected; "
+            "authorized playback token is required"
         )
 
     sources = config.get("sources") or []
+    subtitles_data = config.get("subtitles") or []
 
     if not sources:
-        raise ValueError("Pichive: no media sources found")
+        raise ValueError("Pichive: no sources found")
 
-    selected = sources[0]
-    media_url = selected.get("master")
+    selected = None
 
-    if not media_url:
-        raise ValueError("Pichive: master URL is missing")
+    for item in sources:
+        if not isinstance(item, dict):
+            continue
+
+        master = item.get("master")
+
+        if master and master.startswith(("https://", "http://")):
+            selected = item
+            break
+
+    if not selected:
+        raise ValueError("Pichive: no usable master playlist")
+
+    media_url = selected["master"]
+
+    media_headers = {
+        "User-Agent": HEADERS["User-Agent"],
+        "Referer": response.url,
+        "Origin": "https://four.pichive.online",
+    }
 
     subtitles = []
 
-    for item in config.get("subtitles") or []:
+    for item in subtitles_data:
+        if not isinstance(item, dict):
+            continue
+
         subtitle_url = item.get("url")
 
         if not subtitle_url:
+            continue
+
+        if not subtitle_url.startswith(("https://", "http://")):
             continue
 
         subtitles.append({
@@ -93,12 +124,6 @@ def resolve(ctx, source):
             "lang": item.get("lang") or "unknown",
             "label": item.get("label") or "Subtitle",
         })
-
-    media_headers = {
-        "Referer": response.url,
-        "Origin": "https://four.pichive.online",
-        "User-Agent": headers["User-Agent"],
-    }
 
     return {
         "url": media_url,
