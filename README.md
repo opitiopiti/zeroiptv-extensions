@@ -36,13 +36,3 @@ python -m unittest -v test_plugins test_extractors
 ```
 
 Her değişen dosyanın VERSION değerini artırın. `common` değişiminde onu içeren tüm plugin paketleri için VERSION artırılır. `repo.tsv` ve `extractors.tsv` elle değiştirilmez. Tüm dosyaları GitHub ana dizinine yükleyin, Actions > ZeroIPTV Eklentilerini Paketle > Run workflow çalıştırın. İndeks ve ZIP'ler birlikte commit edilir. Android seçilen extractor'ı gerektiğinde indirir, SHA-256 kontrol eder; indeks 30 dakika aralıkla kullanım sırasında yenilenir. İndeksin kendisi güvenilen GitHub deposundan HTTPS ile alınır; SHA dijital imza değildir.
-
-## Kapsam ve sınırlar
-
-DBX, Tau, PlayerX ve VideoPark önceki proje çözücülerinden taşındı; `direct` açık HTTPS HLS/MP4/DASH/WebM/MKV bağlantısı alır. Vidmoly ve StreamWish yalnız açık JWPlayer kaynak dizileri veya HTML video elemanları için ilk uygulamadır. CloudStream'in WebView ve paketli/şifreli JavaScript yolları taşınmadı. Filemoon, Doodstream, AceStream, torrent, magnet ve DRM çözme eklenmedi. DiziBox alternatifleri iframe/data-embed-url ve woca-linkpages-dd seçeneklerinden keşfedilir. JetFilmizle v6: altyazılı, dublajlı ve yerli filmler katalog/arama ve kaynak seçiminde desteklenir. Kaynak etiketleri Python tarafından belirlenir; yalnız seçilen grubun ve kaynak indeksinin isteği gönderilir. Canlı sunucu testi yapılmadı; fixture testleri canlı site uyumluluğu garantisi vermez.
-
-CloudStream davranış referansları: [Vidmoly.kt](https://github.com/recloudstream/cloudstream/blob/master/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Vidmoly.kt), [StreamWishExtractor.kt](https://github.com/recloudstream/cloudstream/blob/master/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/StreamWishExtractor.kt), [LICENSE](https://github.com/recloudstream/cloudstream/blob/master/LICENSE). Python uygulaması açık medya alanlarına yönelik, bağımsız ve sınırlı bir uygulamadır; Kotlin kaynak kodu paketlenmemiştir.
-
-### DiziBox 13 — Moly+ ve Odnok kaynak listesi
-
-DiziBox `woca-linkpages-dd` seçenekleri okunur; yalnızca seçilen alternatif sayfa ve iframe çözümlenir. Moly+ içindeki URL/Base64 kodlanmış statik HTML okunur, JavaScript çalıştırılmaz. Vidmoly açık JWPlayer `sources` desteğini kullanır. Odnok `haydi.php` içindeki iframe ile OK.ru extractor paketine aktarılır. OK.ru açık metadata (`data-options`, `flashvars`) desteği sentetik fixture ile test edilmiştir; gerçek OK.ru embed yanıtı ve oynatma henüz doğrulanmadı. Android yaması gerekmez. Gerçek oynatma ve CDN başlıkları cihazda test edilmelidir.
