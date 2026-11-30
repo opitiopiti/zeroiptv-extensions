@@ -22,7 +22,7 @@ PREVIOUS_HOSTS = [
     "dizilla.la",
 ]
 
-ENABLED = True
+ENABLED = False
 
 
 # ============================================================
