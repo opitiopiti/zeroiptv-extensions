@@ -84,4 +84,29 @@ def build():
     require(len(rows)<=101,'En fazla 100 eklenti desteklenir')
     (ROOT/'repo.tsv').write_text('\n'.join(rows)+'\n',encoding='utf-8')
 
-if __name__ == '__main__': build()
+def build_extractors():
+    rows = ['ZEROIPTV-EXTRACTORS-1']
+    for file in sorted((ROOT/'extractors').glob('*.py')):
+        if file.name.startswith('_'): continue
+        tree=ast.parse(file.read_text(encoding='utf-8'),filename=str(file),feature_version=(3,11))
+        cfg={}
+        for node in tree.body:
+            if isinstance(node,ast.Assign):
+                for name in node.targets:
+                    if isinstance(name,ast.Name) and name.id in ('ID','VERSION','ENABLED'):
+                        require(name.id not in cfg,'Tekrarlanan metadata'); cfg[name.id]=ast.literal_eval(node.value)
+        ident,ver=cfg['ID'],cfg['VERSION']
+        require(ident==file.stem and re.fullmatch(r'[a-z][a-z0-9_]{0,49}',ident),'Extractor ID hatalı')
+        require(type(ver) is int and 0<ver<2147483647 and type(cfg['ENABLED']) is bool,'Extractor metadata hatalı')
+        if not cfg['ENABLED']: continue
+        require(any(isinstance(n,ast.FunctionDef) and n.name=='resolve' and len(n.args.args)==2 for n in tree.body),'resolve(ctx, source) eksik')
+        relative=f'packages/extractor_{ident}-{ver}.zip'; archive=ROOT/relative
+        data=file.read_bytes(); require(len(data)<=500_000,'Extractor çok büyük')
+        with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_DEFLATED) as z:
+            entry=zipfile.ZipInfo(f'zeroextract_{ident}_v{ver}/__init__.py',(2020,1,1,0,0,0)); entry.compress_type=zipfile.ZIP_DEFLATED; z.writestr(entry,data)
+        rows.append('\t'.join((ident,str(ver),relative,hashlib.sha256(archive.read_bytes()).hexdigest())))
+    require(len(rows)<=101,'Çok fazla extractor')
+    (ROOT/'extractors.tsv').write_text('\n'.join(rows)+'\n',encoding='utf-8')
+
+if __name__ == '__main__':
+    build(); build_extractors()

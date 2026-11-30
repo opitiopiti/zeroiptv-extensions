@@ -6,7 +6,7 @@ from bs4 import BeautifulSoup
 
 ID = "jetfilmizle"
 NAME = "JetFilmizle"
-VERSION = 4
+VERSION = 5
 TYPE = "movie"
 BASE_URL = "https://jetfilmizle.app"
 PREVIOUS_HOSTS = ("jetfilmizle.tv", "jetfilmizle.com", "jetfilmizle.now")
@@ -384,3 +384,36 @@ def resolve(ctx, path):
             if result:
                 return result
     raise ValueError("JetFilmizle: desteklenen altyazılı veya yerli video kaynağı bulunamadı")
+
+
+def get_sources(ctx,path):
+    doc,film_url=_doc(ctx,_film_url(path),'sources')
+    fid=doc.select_one('input[name="film_id"]')
+    film_id=str(fid.get('value','')).strip() if fid else ''
+    if not film_id: raise ValueError('JetFilmizle: film_id bulunamadı')
+    allowed=set(_allowed_buttons(doc)); rows=[]; seen=set()
+    for group in doc.select('div.player-sources-group'):
+        typ=str(group.get('data-player-group','')).strip()
+        lang='local' if 'yerli' in _visible_labels(group,group=True) or typ.lower()=='yerli' else 'sub'
+        for button in group.select('button.player-source-btn[data-source-index]'):
+            index=str(button.get('data-source-index','')).strip()
+            if (typ,index) not in allowed or (typ,index) in seen: continue
+            seen.add((typ,index))
+            name=button.get_text(' ',strip=True) or ('Kaynak '+index)
+            name=name+(' (YERLİ)' if lang=='local' else ' (ALTYAZI)')
+            rows.append(dict(name=name,extractor='jetplayer',url=BASE_URL+'/jetplayer',referer=film_url,language=lang,key='jet:'+typ+':'+index,film_id=film_id,index=index,player_type=typ))
+    return rows[:MAX_SOURCES]
+
+
+def resolve_source(ctx,source):
+    r=_get(ctx,BASE_URL+'/jetplayer','extractor',source['referer'],{'film_id':source['film_id'],'source_index':source['index'],'player_type':source['player_type']})
+    iframe=BeautifulSoup(r.body,'html.parser').select_one('iframe[src]')
+    url=_https(iframe.get('src'),source['referer']) if iframe else ''
+    u=urlsplit(url)
+    if u.hostname=='playerx.info': ident='playerx'
+    elif u.hostname=='videopark.top': ident='videopark'
+    elif u.hostname in {'vidmoly.net','vidmoly.me','vidmoly.to','vidmoly.biz'}: ident='vidmoly'
+    elif u.hostname in {'streamwish.to','streamwish.site','embedwish.com','wishembed.pro','cdnwish.com','playerwish.com','hlswish.com','streamhls.to'}: ident='streamwish'
+    elif u.path.lower().endswith(('.mp4','.m3u8','.mpd','.mkv','.webm')): ident='direct'
+    else: raise ValueError('JetFilmizle: bu kaynak henüz desteklenmiyor')
+    return ctx.extract(ident,dict(source,url=url))

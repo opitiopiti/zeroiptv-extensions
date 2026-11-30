@@ -5,7 +5,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 ID = "aniarsiv"
 NAME = "AniArşiv"
-VERSION = 4
+VERSION = 5
 TYPE = "series"
 BASE_URL = "https://aniarsiv.com"
 PREVIOUS_HOSTS = ()
@@ -321,3 +321,27 @@ def resolve(ctx, path):
     if tau_error:
         raise tau_error
     raise ValueError("AniArşiv: desteklenen oynatılabilir HTTPS kaynak bulunamadı")
+
+
+def get_sources(ctx, path):
+    data = _api(ctx, '/api/bolum/' + quote(_slug(path,'bolum'), safe=''), 'sources')
+    if not isinstance(data,dict): raise ValueError('AniArşiv: geçersiz bölüm')
+    rows=[]; seen=set()
+    def add(url, name, extractor, key):
+        if url and url not in seen:
+            seen.add(url); rows.append(dict(name=name, extractor=extractor, url=url, referer=BASE_URL+'/', language='unknown', key=key, headers={'User-Agent':USER_AGENT}))
+    cdn=data.get('cdn_video')
+    if isinstance(cdn,dict) and not cdn.get('is_short',False):
+        url=_https(cdn.get('video_url'))
+        if url and _mime(url): add(url,'CDN','direct','cdn')
+    for item in _objects(data.get('links'))[:MAX_LINKS]:
+        url=_https(item.get('url'))
+        if not url: continue
+        label=_text(item.get('player'))
+        if _mime(url): add(url,label or 'Doğrudan video','direct','direct:'+label.casefold())
+        elif urlsplit(url).hostname in ('tau-video.xyz','www.tau-video.xyz'): add(url,label or 'Tau','tau','tau:'+label.casefold())
+    return rows
+
+
+def resolve_source(ctx, source):
+    return ctx.extract(source['extractor'], source)

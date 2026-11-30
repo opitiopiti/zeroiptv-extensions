@@ -10,7 +10,7 @@ import re
 # ================================================================
 ID = "dizibox"
 NAME = "DiziBox"
-VERSION = 10
+VERSION = 11
 TYPE = "series"
 BASE_URL = "https://www.dizibox.live"
 PREVIOUS_HOSTS = ("dizibox.live", "www.dizibox.live")
@@ -252,3 +252,38 @@ def resolve(ctx, path):
         raise ValueError("Kaynak geçerli HLS manifesti döndürmedi")
     return dict(url=response.url, mimeType="application/x-mpegURL", headers=segment_headers,
                 manifestHeaders=manifest_headers, subtitles=[])
+
+
+def get_sources(ctx, path):
+    episode = ctx.get(site_url(path), referer=site_url('/'), operation='sources')
+    doc = BeautifulSoup(episode.body, 'html.parser')
+    rows = []
+    # Only actual iframe URLs exposed by the page; no guessed hosts or language.
+    for iframe in doc.select('div#video-area iframe[src], div#video-area iframe[data-src], div#video-area [data-embed-url]'):
+        url = absolute(iframe.get('data-embed-url') or iframe.get('data-src') or iframe.get('src'), episode.url)
+        if not url: continue
+        parsed = urlsplit(url)
+        if '/player/king/king.php' in parsed.path or parsed.hostname == 'dbx.molystream.org':
+            ident, label_name = 'dbx', 'DBX'
+        elif parsed.hostname in {'vidmoly.net','vidmoly.me','vidmoly.to','vidmoly.biz'}:
+            ident, label_name = 'vidmoly', 'Vidmoly'
+        elif parsed.hostname in {'streamwish.to','streamwish.site','embedwish.com','wishembed.pro','cdnwish.com','playerwish.com','hlswish.com','streamhls.to'}:
+            ident, label_name = 'streamwish', 'StreamWish'
+        else: continue
+        label = str(iframe.get('data-language') or iframe.get('data-lang') or '').strip().casefold()
+        lang = 'dub' if 'dublaj' in label or label=='dub' else 'sub' if 'altyaz' in label or label=='sub' else 'unknown'
+        name = label_name + (' (DUBLAJ)' if lang == 'dub' else ' (ALTYAZI)' if lang == 'sub' else '')
+        if not any(row['url']==url and row['language']==lang for row in rows):
+            rows.append(dict(name=name, extractor=ident, url=url, referer=episode.url, language=lang, key=ident+':'+lang))
+    return rows
+
+
+def resolve_source(ctx, source):
+    url = source['url']
+    if '/player/king/king.php' in urlsplit(url).path:
+        url = url.replace('king.php?v=', 'king.php?wmode=opaque&v=', 1)
+        player = ctx.get(url, referer=source['referer'], operation='extractor')
+        iframe = BeautifulSoup(player.body, 'html.parser').select_one('div#Player iframe[src]')
+        if not iframe: raise ValueError('DBX iframe bulunamadı')
+        url = absolute(iframe.get('src'), player.url)
+    return ctx.extract(source['extractor'], dict(source, url=url))
