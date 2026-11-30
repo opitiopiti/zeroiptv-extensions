@@ -29,6 +29,59 @@ class ExtractorTests(unittest.TestCase):
         self.assertEqual(len(ctx.calls),1); self.assertEqual(ctx.resolvers,[])
         self.assertEqual(dizibox.resolve_source(ctx,rows[0])['url'],MANIFEST)
         self.assertEqual(ctx.resolvers,['dbx']); self.assertNotIn(other,[c[0] for c in ctx.calls])
+    def test_dizibox_source_pages_and_moly_wrapper(self):
+        import base64
+        from plugins import dizibox
+        alt=BASE+EP+'2/'
+        wrapper=BASE+'/player/moly/moly.php?h=fixture'
+        wrapper_request=BASE+'/player/moly/moly.php?wmode=opaque&h=fixture'
+        embed='https://vidmoly.biz/embed-fixture.html'
+        stream='https://example.com/master.m3u8?token=fixture'
+        selector='<select class="woca-linkpages-dd"><option class="woca-current-page" selected>DBX Pro</option><option value="'+alt+'">Moly+</option><option value="'+BASE+EP+'3/">Odnok</option></select>'
+        flag='<h1><img class="subtitle-flag" src="/altyazi.png"></h1>'
+        initial=flag+selector+'<div id="video-area"><iframe src="'+KING+'"></iframe></div>'
+        encoded=''.join('%%%02x'%b for b in base64.b64encode(('<iframe src="'+embed+'"></iframe>').encode()))
+        ctx=Context({BASE+EP:initial,alt:'<div id="video-area"><iframe src="'+wrapper+'"></iframe></div>',wrapper_request:'<script>document.write(atob(unescape("'+encoded+'")))</script>',embed:'<script>player.setup({sources:[{file:"'+stream+'"}]})</script>'})
+        rows=dizibox.get_sources(ctx,EP)
+        self.assertEqual([r['name'] for r in rows],['DBX (ALTYAZI)','Vidmoly (ALTYAZI)','Odnok (ALTYAZI)'])
+        self.assertEqual(len(ctx.calls),1)
+        self.assertEqual(dizibox.resolve_source(ctx,rows[1])['url'],stream)
+        self.assertEqual([c[0] for c in ctx.calls],[BASE+EP,alt,wrapper_request,embed])
+        self.assertEqual(ctx.calls[-1][1]['referer'],BASE+'/')
+        self.assertEqual(ctx.resolvers,['vidmoly','jwplayer'])
+    def test_dizibox_current_moly_option(self):
+        from plugins import dizibox
+        alt=BASE+EP+'2/'
+        html='<h1><img class="subtitle-flag" src="/altyazi.png"></h1><select class="woca-linkpages-dd"><option value="'+BASE+EP+'">DBX Pro</option><option selected class="woca-current-page">Moly+</option></select><div id="video-area"><iframe src="/player/moly/moly.php?h=fixture"></iframe></div>'
+        ctx=Context({alt:html})
+        rows=dizibox.get_sources(ctx,EP+'2/')
+        self.assertEqual([r['extractor'] for r in rows],['dbx','vidmoly'])
+        self.assertTrue(rows[0]['episode_page']); self.assertFalse(rows[1]['episode_page'])
+        self.assertEqual(len(ctx.calls),1)
+    def test_dizibox_odnok_selected(self):
+        import html
+        from plugins import dizibox
+        alt=BASE+EP+'3/'
+        wrapper=BASE+'/player/haydi.php?v=fixture'
+        request=BASE+'/player/haydi.php?wmode=opaque&v=fixture'
+        embed='https://ok.ru/videoembed/123456'
+        stream='https://example.com/ok/master.m3u8'
+        metadata={'hlsManifestUrl':stream}
+        options=html.escape(json.dumps({'flashvars':{'metadata':json.dumps(metadata)}}),quote=True)
+        ctx=Context({BASE+EP:'<h1><img class="subtitle-flag" src="/altyazi.png"></h1><select class="woca-linkpages-dd"><option selected>DBX Pro</option><option value="'+alt+'">Odnok</option></select><div id="video-area"><iframe src="'+KING+'"></iframe></div>',alt:'<div id="video-area"><iframe src="'+wrapper+'"></iframe></div>',request:'<div id="Player"><iframe referrerpolicy="no-referrer" src="'+embed+'"></iframe></div>',embed:'<div data-options="'+options+'"></div>'})
+        rows=dizibox.get_sources(ctx,EP)
+        self.assertEqual([r['name'] for r in rows],['DBX (ALTYAZI)','Odnok (ALTYAZI)'])
+        self.assertEqual(len(ctx.calls),1)
+        self.assertEqual(dizibox.resolve_source(ctx,rows[1])['url'],stream)
+        self.assertEqual([c[0] for c in ctx.calls],[BASE+EP,alt,request,embed])
+        self.assertEqual(ctx.resolvers,['okru'])
+    def test_okru_mp4_fallback(self):
+        import html
+        embed='https://ok.ru/videoembed/123456'
+        metadata={'videos':[{'name':'low','url':'https://example.com/low.mp4'},{'name':'hd','url':'https://example.com/hd.mp4'}]}
+        options=html.escape(json.dumps({'flashvars':{'metadata':json.dumps(metadata)}}),quote=True)
+        ctx=Context({embed:'<div data-options="'+options+'"></div>'})
+        self.assertEqual(ctx.extract('okru',{'url':embed})['url'],'https://example.com/hd.mp4')
     def test_aniarsiv_selection(self):
         from plugins import aniarsiv
         url='https://example.com/video.mp4'; endpoint=aniarsiv.BASE_URL+'/api/bolum/sample'

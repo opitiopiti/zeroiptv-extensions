@@ -1,6 +1,7 @@
 """ZeroIPTV — DiziBox (SDK 3). Tek dosyalık eklenti."""
 
-from urllib.parse import urljoin, urlsplit, urlunsplit, quote_plus
+from urllib.parse import urljoin, urlsplit, urlunsplit, quote_plus, unquote_to_bytes, parse_qsl, urlencode
+import base64
 from concurrent.futures import ThreadPoolExecutor
 from bs4 import BeautifulSoup
 import re
@@ -10,7 +11,7 @@ import re
 # ================================================================
 ID = "dizibox"
 NAME = "DiziBox"
-VERSION = 11
+VERSION = 13
 TYPE = "series"
 BASE_URL = "https://www.dizibox.live"
 PREVIOUS_HOSTS = ("dizibox.live", "www.dizibox.live")
@@ -254,36 +255,135 @@ def resolve(ctx, path):
                 manifestHeaders=manifest_headers, subtitles=[])
 
 
+VIDMOLY_HOSTS = {'vidmoly.net', 'vidmoly.me', 'vidmoly.to', 'vidmoly.biz'}
+STREAMWISH_HOSTS = {'streamwish.to','streamwish.site','embedwish.com','wishembed.pro','cdnwish.com','playerwish.com','hlswish.com','streamhls.to'}
+
+
+def identify(url):
+    parsed = urlsplit(url)
+    if path_of(url, BASE_URL):
+        if parsed.path == '/player/king/king.php': return 'dbx'
+        if parsed.path == '/player/moly/moly.php': return 'vidmoly'
+        if parsed.path == '/player/haydi.php': return 'okru'
+    if parsed.hostname == 'dbx.molystream.org': return 'dbx'
+    if parsed.hostname in {'ok.ru','www.ok.ru','odnoklassniki.ru','www.odnoklassniki.ru'}: return 'okru'
+    if parsed.hostname in VIDMOLY_HOSTS: return 'vidmoly'
+    if parsed.hostname in STREAMWISH_HOSTS: return 'streamwish'
+    return ''
+
+
+def language_of(value):
+    value = str(value or '').casefold()
+    if 'dublaj' in value or value == 'dub': return 'dub'
+    if 'altyaz' in value or value == 'sub': return 'sub'
+    return 'unknown'
+
+
+def episode_language(doc):
+    flag = doc.select_one('.content-wrapper .title img.subtitle-flag, h1 img.subtitle-flag, h1 img.language-flag')
+    return language_of(flag.get('src') if flag else '')
+
+
+def iframe_urls(doc, base):
+    for node in doc.select('div#video-area iframe[src], div#video-area iframe[data-src], div#video-area [data-embed-url]'):
+        url = absolute(node.get('data-embed-url') or node.get('data-src') or node.get('src'), base)
+        if url:
+            yield node, url
+
+
+def source_row(ident, url, referer, lang, page=False):
+    label = {'dbx':'DBX', 'vidmoly':'Vidmoly', 'streamwish':'StreamWish', 'okru':'Odnok'}[ident]
+    name = label + (' (DUBLAJ)' if lang == 'dub' else ' (ALTYAZI)' if lang == 'sub' else '')
+    return dict(name=name, extractor=ident, url=url, referer=referer, language=lang, key=ident+':'+lang, episode_page=page)
+
+
 def get_sources(ctx, path):
     episode = ctx.get(site_url(path), referer=site_url('/'), operation='sources')
     doc = BeautifulSoup(episode.body, 'html.parser')
+    language = episode_language(doc)
+    frames = list(iframe_urls(doc, episode.url))
     rows = []
-    # Only actual iframe URLs exposed by the page; no guessed hosts or language.
-    for iframe in doc.select('div#video-area iframe[src], div#video-area iframe[data-src], div#video-area [data-embed-url]'):
-        url = absolute(iframe.get('data-embed-url') or iframe.get('data-src') or iframe.get('src'), episode.url)
-        if not url: continue
-        parsed = urlsplit(url)
-        if '/player/king/king.php' in parsed.path or parsed.hostname == 'dbx.molystream.org':
-            ident, label_name = 'dbx', 'DBX'
-        elif parsed.hostname in {'vidmoly.net','vidmoly.me','vidmoly.to','vidmoly.biz'}:
-            ident, label_name = 'vidmoly', 'Vidmoly'
-        elif parsed.hostname in {'streamwish.to','streamwish.site','embedwish.com','wishembed.pro','cdnwish.com','playerwish.com','hlswish.com','streamhls.to'}:
-            ident, label_name = 'streamwish', 'StreamWish'
-        else: continue
-        label = str(iframe.get('data-language') or iframe.get('data-lang') or '').strip().casefold()
-        lang = 'dub' if 'dublaj' in label or label=='dub' else 'sub' if 'altyaz' in label or label=='sub' else 'unknown'
-        name = label_name + (' (DUBLAJ)' if lang == 'dub' else ' (ALTYAZI)' if lang == 'sub' else '')
-        if not any(row['url']==url and row['language']==lang for row in rows):
-            rows.append(dict(name=name, extractor=ident, url=url, referer=episode.url, language=lang, key=ident+':'+lang))
-    return rows
+    # DiziBox uses one iframe per source page. Read the option list without
+    # opening any alternate page or player. Current option has no value.
+    for option in doc.select('select.woca-linkpages-dd option'):
+        label = text(option).casefold()
+        ident = {'dbx pro':'dbx', 'dbx':'dbx', 'moly+':'vidmoly', 'moly':'vidmoly', 'vidmoly':'vidmoly', 'streamwish':'streamwish', 'odnok':'okru', 'ok.ru':'okru'}.get(label)
+        if not ident: continue
+        lang = language
+        raw = option.get('value')
+        if raw:
+            alt = path_of(raw, episode.url)
+            if not alt: continue
+            rows.append(source_row(ident, site_url(alt), episode.url, lang, page=True))
+        elif option.has_attr('selected') or 'woca-current-page' in option.get('class', []):
+            for node, url in frames:
+                if identify(url) == ident:
+                    explicit = language_of(node.get('data-language') or node.get('data-lang'))
+                    rows.append(source_row(ident, url, episode.url, explicit if explicit != 'unknown' else lang))
+                    break
+    # Also support actual iframe alternatives on a single page (SDK v30 fixtures).
+    for node, url in frames:
+        ident = identify(url)
+        if not ident: continue
+        explicit = language_of(node.get('data-language') or node.get('data-lang'))
+        row = source_row(ident, url, episode.url, explicit if explicit != 'unknown' else language)
+        if not any(r['key'] == row['key'] for r in rows): rows.append(row)
+    return list({(r['key'],r['url']):r for r in rows}.values())
+
+
+def moly_embed(body, base):
+    # Read literal HTML encoded by the wrapper; never execute JavaScript.
+    documents = [body]
+    for match in re.finditer(r"""atob\s*\(\s*unescape\s*\(\s*(['"])([A-Za-z0-9%+/=]+)\1\s*\)\s*\)""", body):
+        try:
+            encoded = unquote_to_bytes(match.group(2))
+            if len(encoded) <= 500_000:
+                documents.append(base64.b64decode(encoded, validate=True).decode('utf-8', errors='replace'))
+        except (ValueError, UnicodeError):
+            continue
+    for html in documents:
+        for node in BeautifulSoup(html, 'html.parser').select('iframe[src]'):
+            url = absolute(node.get('src'), base)
+            if url and urlsplit(url).hostname in VIDMOLY_HOSTS: return url
+    raise ValueError('Vidmoly iframe bulunamadı')
 
 
 def resolve_source(ctx, source):
     url = source['url']
-    if '/player/king/king.php' in urlsplit(url).path:
+    referer = source['referer']
+    ident = source['extractor']
+    if source.get('episode_page'):
+        if not path_of(url, BASE_URL): raise ValueError('Geçersiz bölüm adresi')
+        episode = ctx.get(url, referer=referer, operation='extractor')
+        doc = BeautifulSoup(episode.body, 'html.parser')
+        url = next((u for _, u in iframe_urls(doc, episode.url) if identify(u) == ident), '')
+        if not url: raise ValueError('Seçilen kaynak bu bölümde bulunamadı')
+        referer = episode.url
+    if identify(url) != ident: raise ValueError('Kaynak türü eşleşmiyor')
+    u = urlsplit(url)
+    if path_of(url, BASE_URL) and u.path == '/player/king/king.php':
         url = url.replace('king.php?v=', 'king.php?wmode=opaque&v=', 1)
-        player = ctx.get(url, referer=source['referer'], operation='extractor')
+        player = ctx.get(url, referer=referer, operation='extractor')
         iframe = BeautifulSoup(player.body, 'html.parser').select_one('div#Player iframe[src]')
         if not iframe: raise ValueError('DBX iframe bulunamadı')
         url = absolute(iframe.get('src'), player.url)
-    return ctx.extract(source['extractor'], dict(source, url=url))
+    elif path_of(url, BASE_URL) and u.path == '/player/moly/moly.php':
+        params = parse_qsl(u.query, keep_blank_values=True)
+        if not any(k == 'wmode' for k, _ in params):
+            params.insert(0, ('wmode', 'opaque'))
+        wrapper = urlunsplit((u.scheme,u.netloc,u.path,urlencode(params),''))
+        player = ctx.get(wrapper, referer=referer, operation='extractor')
+        url = moly_embed(player.body, player.url)
+        referer = BASE_URL.rstrip('/') + '/'
+    elif path_of(url, BASE_URL) and u.path == '/player/haydi.php':
+        params = parse_qsl(u.query, keep_blank_values=True)
+        if not any(k == 'wmode' for k, _ in params):
+            params.insert(0, ('wmode', 'opaque'))
+        wrapper = urlunsplit((u.scheme,u.netloc,u.path,urlencode(params),'') )
+        player = ctx.get(wrapper, referer=referer, operation='extractor')
+        frame = BeautifulSoup(player.body, 'html.parser').select_one('div#Player iframe[src]')
+        if not frame: raise ValueError('Odnok iframe bulunamadı')
+        url = absolute(frame.get('src'), player.url)
+        if identify(url) != 'okru': raise ValueError('Odnok iframe adresi geçersiz')
+        referer = '' if frame.get('referrerpolicy','').lower() == 'no-referrer' else player.url
+    return ctx.extract(ident, dict(source, url=url, referer=referer))
