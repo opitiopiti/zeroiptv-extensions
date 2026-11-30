@@ -4,45 +4,58 @@ import re
 from urllib.parse import urlparse
 
 ID = "pichive"
-VERSION = 3
+VERSION = 4
 ENABLED = True
 
 HOST = "four.pichive.online"
 
 HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/156.0.0.0 Safari/537.36"
-    ),
+    "User-Agent": "ZeroIPTV/2.1.0",
     "Accept": (
-        "text/html,application/xhtml+xml,application/xml;q=0.9,"
-        "*/*;q=0.8"
+        "text/html,application/xhtml+xml,"
+        "application/xml;q=0.9,*/*;q=0.8"
     ),
-    "Accept-Language": "tr-TR,tr;q=0.9,en;q=0.8",
+    "Accept-Language": (
+        "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7"
+    ),
 }
 
 
 def _valid_host(url):
     try:
-        host = (urlparse(url).hostname or "").lower()
-        return host == HOST or host.endswith(".pichive.online")
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+
+        return (
+            parsed.scheme == "https"
+            and not parsed.username
+            and not parsed.password
+            and (
+                host == HOST
+                or host.endswith(".pichive.online")
+            )
+        )
+
     except Exception:
         return False
 
 
 def _extract_config(html):
     match = re.search(
-        r"window\.NP_CONFIG\s*=\s*(\{.*?\});",
+        r"window\.NP_CONFIG\s*=\s*",
         html,
-        re.S,
     )
 
     if not match:
         return None
 
     try:
-        return json.loads(match.group(1))
+        config, _ = json.JSONDecoder().raw_decode(
+            html[match.end():].lstrip()
+        )
+
+        return config if isinstance(config, dict) else None
+
     except (ValueError, TypeError):
         return None
 
@@ -65,15 +78,31 @@ def resolve(ctx, source):
         raise_for_status=False,
     )
 
-    if not 200 <= response.status_code < 300:
-        raise RuntimeError(f"Pichive: iframe HTTP {response.status_code}; authorized access required")
+    status = response.status_code
+
+    if status in (401, 403):
+        raise RuntimeError(
+            f"Pichive: iframe HTTP {status}; "
+            "authorized access required"
+        )
+
+    if status == 429:
+        raise RuntimeError(
+            "Pichive: HTTP 429; rate limit exceeded"
+        )
+
+    if not 200 <= status < 300:
+        raise RuntimeError(
+            f"Pichive: iframe HTTP {status}"
+        )
 
     config = _extract_config(response.text)
 
     if not config:
-        raise ValueError("Pichive: NP_CONFIG not found")
+        raise ValueError(
+            "Pichive: NP_CONFIG not found"
+        )
 
-    # Do not attempt to bypass a protected player gate.
     if config.get("gate"):
         raise RuntimeError(
             "Pichive: protected player gate detected; "
@@ -94,19 +123,24 @@ def resolve(ctx, source):
 
         master = item.get("master")
 
-        if master and master.startswith(("https://", "http://")):
+        if isinstance(master, str) and master.startswith(
+            "https://"
+        ):
             selected = item
             break
 
     if not selected:
-        raise ValueError("Pichive: no usable master playlist")
+        raise ValueError(
+            "Pichive: no usable master playlist"
+        )
 
     media_url = selected["master"]
 
     media_headers = {
         "User-Agent": HEADERS["User-Agent"],
+        "Accept": "*/*",
+        "Accept-Language": HEADERS["Accept-Language"],
         "Referer": response.url,
-        "Origin": "https://four.pichive.online",
     }
 
     subtitles = []
@@ -117,10 +151,10 @@ def resolve(ctx, source):
 
         subtitle_url = item.get("url")
 
-        if not subtitle_url:
+        if not isinstance(subtitle_url, str):
             continue
 
-        if not subtitle_url.startswith(("https://", "http://")):
+        if not subtitle_url.startswith("https://"):
             continue
 
         subtitles.append({
