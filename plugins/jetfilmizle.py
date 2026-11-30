@@ -1,4 +1,4 @@
-"""JetFilmizle — ZeroIPTV SDK 3. Authorized sources, subtitled and domestic groups only."""
+"""JetFilmizle — ZeroIPTV SDK 3. Authorized sources: subtitled, dubbed and domestic groups."""
 import json
 import re
 from urllib.parse import quote, urlencode, urljoin, urlsplit
@@ -6,7 +6,7 @@ from bs4 import BeautifulSoup
 
 ID = "jetfilmizle"
 NAME = "JetFilmizle"
-VERSION = 5
+VERSION = 6
 TYPE = "movie"
 BASE_URL = "https://jetfilmizle.app"
 PREVIOUS_HOSTS = ("jetfilmizle.tv", "jetfilmizle.com", "jetfilmizle.now")
@@ -15,8 +15,9 @@ ENABLED = True
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
       "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36")
 HOSTS = {urlsplit(BASE_URL).hostname, *PREVIOUS_HOSTS}
-MAX_SOURCES = 6
-ALLOWED_PLAYER_GROUPS = ("altyazili", "yerli")
+MAX_SOURCES = 100  # SDK 3 kaynak listesi sınırı
+LEGACY_MAX_SOURCES = 6
+ALLOWED_PLAYER_GROUPS = ("altyazili", "dublaj", "yerli")
 
 
 def _language_label(value):
@@ -144,14 +145,6 @@ def _cards(doc, base):
         title = h.get_text(" ", strip=True) if h else (a.get("title", "").split(" Full")[0].strip() if a else "")
         if not path or not title or path in seen:
             continue
-        # Only use explicit language metadata, never infer it from a movie title.
-        labels = _visible_labels(card)
-        # A domestic movie may use the internal dublaj code. Prefer visible labels.
-        lang = _language_label(card.get("data-language") or card.get("data-player-group"))
-        if not labels:
-            labels = {lang} if lang else set()
-        if labels == {"dublaj"}:
-            continue
         y = card.select_one("span.fc-year")
         items.append({"path": path, "title": title, "poster": _poster(card, base),
                       "kind": "movie", "year": _year(y.get_text(strip=True) if y else "")})
@@ -188,24 +181,32 @@ def search(ctx, query):
     return {"items": _cards(doc, base), "next": False}
 
 
-def _allowed_buttons(doc):
+def _source_buttons(doc):
+    """Keep the site's POST group code unchanged; classify display language separately."""
+    seen = set()
     for group in doc.select("div.player-sources-group"):
         player_type = str(group.get("data-player-group", "")).strip()
-        code = player_type.lower()
-        if code not in (*ALLOWED_PLAYER_GROUPS, "dublaj"):
+        code = _language_label(player_type)
+        if code not in ALLOWED_PLAYER_GROUPS:
             continue
         labels = _visible_labels(group, group=True)
-        if code == "dublaj":
-            # The site uses dublaj as a transport code for domestic movies too.
-            # Only an explicit local group label can opt this group in.
-            if "yerli" not in labels or "dublaj" in labels:
-                continue
-        elif "dublaj" in labels and not labels.intersection(ALLOWED_PLAYER_GROUPS):
-            continue
+        # Domestic films can use the same transport code as dubbed movies.
+        if code == "yerli" or "yerli" in labels:
+            language = "local"
+        elif code == "dublaj":
+            language = "dub"
+        else:
+            language = "sub"
         for button in group.select("button.player-source-btn[data-source-index]"):
             index = str(button.get("data-source-index", "")).strip()
-            if index:
-                yield player_type, index
+            if index and (player_type, index) not in seen:
+                seen.add((player_type, index))
+                yield player_type, index, language, button.get_text(" ", strip=True) or ("Kaynak " + index)
+
+
+def _allowed_buttons(doc):
+    for player_type, index, _, _ in _source_buttons(doc):
+        yield player_type, index
 
 
 def get_details(ctx, path):
@@ -216,7 +217,7 @@ def get_details(ctx, path):
     if not title:
         raise ValueError("JetFilmizle: film başlığı bulunamadı")
     if not any(_allowed_buttons(doc)):
-        raise ValueError("JetFilmizle: Türkçe altyazılı veya yerli kaynak bulunamadı")
+        raise ValueError("JetFilmizle: Altyazılı, dublajlı veya yerli kaynak bulunamadı")
     return {"path": _path(path), "title": title,
             "poster": _https(_meta(doc, 'meta[property="og:image"]'), base),
             "plot": _meta(doc, 'meta[name="description"]'), "episodes": [], "complete": True}
@@ -371,9 +372,9 @@ def resolve(ctx, path):
     film_id = str(fid.get("value", "")).strip() if fid else ""
     if not film_id:
         raise ValueError("JetFilmizle: film_id bulunamadı")
-    sources = list(dict.fromkeys(_allowed_buttons(doc)))[:MAX_SOURCES]
+    sources = list(dict.fromkeys(_allowed_buttons(doc)))[:LEGACY_MAX_SOURCES]
     if not sources:
-        raise ValueError("JetFilmizle: Türkçe altyazılı veya yerli kaynak bulunamadı")
+        raise ValueError("JetFilmizle: Altyazılı, dublajlı veya yerli kaynak bulunamadı")
     for player_type, index in sources:
         r = _get(ctx, BASE_URL + "/jetplayer", "resolve", film_url,
                  {"film_id": film_id, "source_index": index, "player_type": player_type})
@@ -383,7 +384,7 @@ def resolve(ctx, path):
             result = _resolve_player(ctx, player, film_url)
             if result:
                 return result
-    raise ValueError("JetFilmizle: desteklenen altyazılı veya yerli video kaynağı bulunamadı")
+    raise ValueError("JetFilmizle: desteklenen video kaynağı bulunamadı")
 
 
 def get_sources(ctx,path):
@@ -391,17 +392,11 @@ def get_sources(ctx,path):
     fid=doc.select_one('input[name="film_id"]')
     film_id=str(fid.get('value','')).strip() if fid else ''
     if not film_id: raise ValueError('JetFilmizle: film_id bulunamadı')
-    allowed=set(_allowed_buttons(doc)); rows=[]; seen=set()
-    for group in doc.select('div.player-sources-group'):
-        typ=str(group.get('data-player-group','')).strip()
-        lang='local' if 'yerli' in _visible_labels(group,group=True) or typ.lower()=='yerli' else 'sub'
-        for button in group.select('button.player-source-btn[data-source-index]'):
-            index=str(button.get('data-source-index','')).strip()
-            if (typ,index) not in allowed or (typ,index) in seen: continue
-            seen.add((typ,index))
-            name=button.get_text(' ',strip=True) or ('Kaynak '+index)
-            name=name+(' (YERLİ)' if lang=='local' else ' (ALTYAZI)')
-            rows.append(dict(name=name,extractor='jetplayer',url=BASE_URL+'/jetplayer',referer=film_url,language=lang,key='jet:'+typ+':'+index,film_id=film_id,index=index,player_type=typ))
+    rows=[]
+    suffix={'local':'YERLİ','sub':'ALTYAZI','dub':'DUBLAJ'}
+    for typ,index,lang,name in _source_buttons(doc):
+        name=f"{name} ({suffix[lang]})"
+        rows.append(dict(name=name,extractor='jetplayer',url=BASE_URL+'/jetplayer',referer=film_url,language=lang,key='jet:'+typ+':'+index,film_id=film_id,index=index,player_type=typ))
     return rows[:MAX_SOURCES]
 
 

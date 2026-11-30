@@ -98,4 +98,63 @@ class ExtractorTests(unittest.TestCase):
         ctx=Context({'https://streamwish.to/sample':'<video src="https://example.com/a.mp4"></video>'})
         self.assertEqual(ctx.extract('streamwish',{'url':'https://streamwish.to/e/sample'})['url'],'https://example.com/a.mp4')
 
+
+class JetFilmizleDubTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from plugins import jetfilmizle
+        cls.plugin = jetfilmizle
+        cls.base = jetfilmizle.BASE_URL
+        cls.path = '/film/fixture/'
+        cls.film = cls.base + cls.path
+
+    def group(self, code, label, indexes):
+        buttons = ''.join(f'<button class="player-source-btn" data-source-index="{i}">PlayerX</button>' for i in indexes)
+        return f'<div class="player-sources-group" data-player-group="{code}"><h3>{label}</h3>{buttons}</div>'
+
+    def html(self, *groups):
+        return '<h1>Fixture Film</h1><input name="film_id" value="123">' + ''.join(groups)
+
+    def test_dub_only_catalog_and_search(self):
+        p = self.plugin
+        html = '<div class="film-card"><a href="/film/fixture/"><h3 class="fc-title">Fixture</h3></a><span>Türkçe Dublaj</span></div>'
+        ctx = Context({self.base+'/filmler/sayfa-1':html, self.base+'/arama?q=Fixture':html})
+        self.assertEqual(p.get_movies(ctx)['items'][0]['path'], self.path)
+        self.assertEqual(p.search(ctx,'Fixture')['items'][0]['path'], self.path)
+
+    def test_dub_only_details_and_sources(self):
+        p = self.plugin
+        ctx = Context({self.film:self.html(self.group('dublaj','Türkçe Dublaj',[0]))})
+        self.assertEqual(p.get_details(ctx,self.path)['title'],'Fixture Film')
+        rows = p.get_sources(ctx,self.path)
+        self.assertEqual([(x['name'],x['language'],x['player_type']) for x in rows],[('PlayerX (DUBLAJ)','dub','dublaj')])
+
+    def test_both_languages_and_domestic(self):
+        p = self.plugin
+        ctx = Context({self.film:self.html(self.group('altyazili','Türkçe Altyazılı',range(8)),self.group('dublaj','Türkçe Dublaj',[0]), self.group('dublaj','Yerli Film',[1]),self.group('unknown','Bilinmiyor',[0]))})
+        rows = p.get_sources(ctx,self.path)
+        self.assertEqual(len(rows),10)
+        self.assertEqual([r['language'] for r in rows],['sub']*8+['dub','local'])
+        self.assertEqual([r['name'] for r in rows[-2:]],['PlayerX (DUBLAJ)','PlayerX (YERLİ)'])
+        self.assertEqual(len(ctx.calls),1)
+        self.assertEqual(ctx.resolvers,[])
+
+    def test_selected_dub_only_posts_one_source(self):
+        p = self.plugin
+        ctx = Context({self.film:self.html(self.group('altyazili','Altyazılı',[0]),self.group('dublaj','Dublaj',[0]))})
+        rows = p.get_sources(ctx,self.path)
+        def post(url, **kwargs):
+            ctx.calls.append((url,kwargs))
+            return SimpleNamespace(url=url,body='<iframe src="https://playerx.info/embed/fixture"></iframe>',status_code=200)
+        ctx.post = post
+        def extract(ident,source):
+            ctx.resolvers.append(ident)
+            return {'url':'https://example.com/fixture.m3u8'}
+        ctx.extract = extract
+        self.assertEqual(p.resolve_source(ctx,rows[1])['url'],'https://example.com/fixture.m3u8')
+        self.assertEqual(len(ctx.calls),2)
+        self.assertEqual(ctx.calls[-1][1]['data'],{'film_id':'123','source_index':'0','player_type':'dublaj'})
+        self.assertEqual(ctx.resolvers,['playerx'])
+        self.assertNotEqual(rows[0]['key'],rows[1]['key'])
+
 if __name__=='__main__': unittest.main()
