@@ -12,7 +12,7 @@ from bs4 import BeautifulSoup
 
 ID = "dizilla"
 NAME = "Dizilla"
-VERSION = 2
+VERSION = 4
 TYPE = "series"
 BASE_URL = "https://dizilla.la"
 
@@ -38,6 +38,12 @@ HEADERS = {
         "Chrome/131.0.0.0 Safari/537.36"
     ),
     "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
+}
+
+POSTER_HEADERS = {
+    "Referer": BASE_URL + "/",
+    "User-Agent": HEADERS["User-Agent"],
+    "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
 }
 
 ROWS = [
@@ -118,7 +124,7 @@ def _cards(html):
 
         poster = _image_url(card.select_one("img"))
 
-        results.append({
+        results.append({"poster_headers": dict(POSTER_HEADERS), 
             "title": title,
             "path": path,
             "url": path,
@@ -313,7 +319,7 @@ def get_home(ctx, page=1):
         label = card.get("aria-label", "").split(", ")
         if len(label) < 2 or not path:
             continue
-        items.append({"title": label[0], "label": label[1], "path": path,
+        items.append({"poster_headers": dict(POSTER_HEADERS), "title": label[0], "label": label[1], "path": path,
                       "poster": _image_url(card.select_one("img")), "kind": "episode"})
     if not items:
         raise ValueError("Dizilla: Güncel bölümler bulunamadı")
@@ -449,7 +455,7 @@ def get_details(ctx, path):
     similar = _cards_from_similar(html)
     trailers = _trailer_items(html)
 
-    return {
+    return {"poster_headers": dict(POSTER_HEADERS), 
         "title": title,
         "name": title,
         "path": url,
@@ -502,7 +508,7 @@ def _cards_from_similar(html):
         if not path or not title:
             continue
 
-        results.append({
+        results.append({"poster_headers": dict(POSTER_HEADERS), 
             "title": title,
             "name": title,
             "path": path,
@@ -560,7 +566,7 @@ def get_sources(ctx, path):
         ctx,
         url,
         referer=BASE_URL,
-        operation="extract",
+        operation="sources",
     )
 
     # RSC içeriğindeki kaçışları normalize et.

@@ -258,3 +258,7 @@ Anizium kaynak dosyası ve paketi kaldırıldı; DiziBox V9, SDK 3 ve build.yml 
 AniArşiv yalnız `get_animes` tanımlar. `/api/animes?page=`, `/api/animes?q=`, `/api/anime/<slug>` ve `/api/bolum/<slug>` kullanılır. Bölümler kaynaktaki düz liste nedeniyle sezon 1 altında sıralanır. SDK tek medya sonucu kabul ettiği için önce CDN, sonra desteklenen doğrudan MP4/HLS veya TAU kaynakları seçilir. Yalnız erişim izni bulunan HTTPS kaynaklar kullanılır. Başka embed çözücüleri, ayrı altyazı API'si ve son bölümler akışı eklenmedi. Liste boş dönünce sayfalama biter. Android V23 üzerinde canlı test yapılmadı; sentetik fixture testleri kullanıldı.
 
 Mevcut GitHub deposunda `plugins/aniarsiv.py` ekleyin, `plugins/anizium.py` silin ve bu `test_plugins.py` dosyasını yükleyin. Actions üzerinden mevcut build.yml çalıştırıldığında repo.tsv ve paketler oluşturulur; kaldırılan Anizium paketi temizlenir. Uygulamada Yenile seçeneğini kullanın.
+
+
+### İsteğe bağlı görsel başlıkları (SDK3 genişletmesi)
+Katalog, arama ve detay nesnelerinde `poster_headers` sözlüğü kullanılabilir. Yalnız Referer (HTTPS, sorgu/fragment yok), User-Agent, Accept ve Accept-Language kabul edilir. Cookie, Authorization ve diğer başlıklar yok sayılır. Başlıklar yalnız ilgili poster URL'si için seçilir; eski eklentiler mevcut aynı-host davranışını korur. APK güncellemesi bu genel desteği eklemek için bir defa gereklidir.
