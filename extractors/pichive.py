@@ -4,7 +4,7 @@ import re
 from urllib.parse import urlparse
 
 ID = "pichive"
-VERSION = 1
+VERSION = 2
 ENABLED = True
 
 HOST = "four.pichive.online"
@@ -61,7 +61,7 @@ def resolve(ctx, source):
         url,
         headers=HEADERS,
         referer=referer,
-        operation="extract",
+        operation="extractor",
     )
 
     config = _extract_config(response.text)
