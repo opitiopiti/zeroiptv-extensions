@@ -7,7 +7,7 @@ from bs4 import BeautifulSoup
 
 
 # ============================================================
-# PLUGIN METADATA
+# METADATA
 # ============================================================
 
 ID = "dizilla"
@@ -17,9 +17,9 @@ TYPE = "series"
 BASE_URL = "https://dizilla.la"
 
 PREVIOUS_HOSTS = [
-    "dizilla.nl",
-    "dizilla.club",
-    "dizilla.la",
+    "https://dizilla.nl",
+    "https://dizilla.club",
+    "https://dizilla.la",
 ]
 
 ENABLED = True
@@ -35,15 +35,10 @@ HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/156.0.0.0 Safari/537.36"
+        "Chrome/131.0.0.0 Safari/537.36"
     ),
-    "Accept": (
-        "text/html,application/xhtml+xml,application/xml;q=0.9,"
-        "image/avif,image/webp,*/*;q=0.8"
-    ),
-    "Accept-Language": "tr-TR,tr;q=0.9,en;q=0.8",
+    "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
 }
-
 
 ROWS = [
     ("Yabancı Diziler", "/yabanci-dizi-izle"),
@@ -56,31 +51,32 @@ ROWS = [
 
 
 # ============================================================
-# HTTP
+# HTTP HELPERS
 # ============================================================
 
 def _get(ctx, url, referer=None, operation="catalog"):
     return ctx.get(
         url,
         headers=HEADERS,
-        referer=referer,
+        referer=referer or BASE_URL,
         operation=operation,
     )
 
 
-# ============================================================
-# URL AND IMAGE HELPERS
-# ============================================================
-
 def _absolute(url, base=BASE_URL):
     if not url:
         return None
-
     return urljoin(base, str(url).strip())
 
 
-def _image_url(img):
-    if not img:
+def _text(element):
+    if not element:
+        return ""
+    return element.get_text(" ", strip=True)
+
+
+def _image_url(element):
+    if not element:
         return None
 
     for attr in (
@@ -90,8 +86,7 @@ def _image_url(img):
         "data-original-src",
         "src",
     ):
-        value = img.get(attr)
-
+        value = element.get(attr)
         if value and not value.startswith("data:image"):
             return _absolute(value)
 
@@ -99,63 +94,48 @@ def _image_url(img):
 
 
 # ============================================================
-# CATALOG PARSING
+# CARD PARSER
 # ============================================================
 
 def _cards(html):
     soup = BeautifulSoup(html, "html.parser")
-
     results = []
     seen = set()
 
-    for element in soup.select("a.pcard"):
-        href = _absolute(element.get("href"))
+    for card in soup.select("a.pcard"):
+        path = _absolute(card.get("href"))
 
-        if not href or href in seen:
+        if not path or path in seen:
             continue
 
-        title_element = element.select_one("span.mvk-t")
-
-        title = (
-            title_element.get_text(" ", strip=True)
-            if title_element else ""
-        )
+        title = _text(card.select_one("span.mvk-t"))
 
         if not title:
-            title = (
-                element.get("aria-label", "")
-                .split(",")[0]
-                .strip()
-            )
+            title = card.get("title", "").strip()
 
         if not title:
             continue
 
-        poster = _image_url(element.select_one("img"))
+        poster = _image_url(card.select_one("img"))
 
         results.append({
-            "path": href,
             "title": title,
+            "path": path,
+            "url": path,
             "poster": poster,
-            "label": None,
             "kind": "series",
         })
 
-        seen.add(href)
+        seen.add(path)
 
     return results
 
 
-def _has_next(html):
-    soup = BeautifulSoup(html, "html.parser")
-    return soup.select_one('a[rel="next"]') is not None
-
-
 # ============================================================
-# JSON PARSING HELPERS
+# BALANCED JSON PARSER
 # ============================================================
 
-def _slice_balanced(text, start, opening, closing):
+def _balanced(text, start, opening, closing):
     if start < 0 or start >= len(text):
         return None
 
@@ -176,15 +156,12 @@ def _slice_balanced(text, start, opening, closing):
                 escaped = True
             elif char == '"':
                 in_string = False
-
             continue
 
         if char == '"':
             in_string = True
-
         elif char == opening:
             depth += 1
-
         elif char == closing:
             depth -= 1
 
@@ -204,13 +181,7 @@ def _json_array_after(text, marker):
             return None
 
         start = found + len(marker) - 1
-
-        raw = _slice_balanced(
-            text,
-            start,
-            "[",
-            "]",
-        )
+        raw = _balanced(text, start, "[", "]")
 
         if raw:
             try:
@@ -221,44 +192,37 @@ def _json_array_after(text, marker):
         position = start + 1
 
 
-def _json_object_after(text, marker):
-    found = text.find(marker)
-
-    if found < 0:
-        return None
-
-    start = text.find("{", found + len(marker))
-
-    if start < 0:
-        return None
-
-    raw = _slice_balanced(
-        text,
-        start,
-        "{",
-        "}",
-    )
-
-    if not raw:
-        return None
-
-    try:
-        return json.loads(raw)
-    except (ValueError, TypeError):
-        return None
-
-
 # ============================================================
 # JSON-LD
 # ============================================================
+
+def _find_tvseries(value):
+    found = []
+
+    if isinstance(value, list):
+        for item in value:
+            found.extend(_find_tvseries(item))
+
+    elif isinstance(value, dict):
+        item_type = value.get("@type")
+
+        if item_type == "TVSeries" or (
+            isinstance(item_type, list) and "TVSeries" in item_type
+        ):
+            found.append(value)
+
+        graph = value.get("@graph")
+        if graph:
+            found.extend(_find_tvseries(graph))
+
+    return found
+
 
 def _jsonld_series(html):
     soup = BeautifulSoup(html, "html.parser")
     candidates = []
 
-    for script in soup.select(
-        'script[type="application/ld+json"]'
-    ):
+    for script in soup.select('script[type="application/ld+json"]'):
         raw = script.string or script.get_text()
 
         if not raw.strip():
@@ -269,85 +233,438 @@ def _jsonld_series(html):
         except (ValueError, TypeError):
             continue
 
-        objects = data if isinstance(data, list) else [data]
+        candidates.extend(_find_tvseries(data))
 
-        for obj in objects:
-            if not isinstance(obj, dict):
-                continue
-
-            if obj.get("@type") == "TVSeries":
-                candidates.append(obj)
-
-            graph = obj.get("@graph")
-
-            if isinstance(graph, list):
-                for item in graph:
-                    if (
-                        isinstance(item, dict)
-                        and item.get("@type") == "TVSeries"
-                    ):
-                        candidates.append(item)
-
-    if not candidates:
-        return None
-
-    return max(
-        candidates,
-        key=lambda item: sum(
-            len(season.get("episode") or [])
-            for season in _seasons(item)
-        ),
-    )
+    return candidates[0] if candidates else None
 
 
-def _seasons(series):
-    seasons = series.get("containsSeason")
-
-    if isinstance(seasons, dict):
-        return [seasons]
-
-    if isinstance(seasons, list):
-        return [
-            item for item in seasons
-            if isinstance(item, dict)
-        ]
-
+def _as_list(value):
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return value
+    if isinstance(value, dict):
+        return [value]
     return []
 
 
-def _episode_list(series):
+def _season_items(series):
+    return _as_list(series.get("containsSeason"))
+
+
+def _episodes(series):
     result = []
     seen = set()
 
-    for season in _seasons(series):
-        season_number = season.get("seasonNumber", 1)
-        episodes = season.get("episode") or []
-
-        if isinstance(episodes, dict):
-            episodes = [episodes]
-
-        if not isinstance(episodes, list):
+    for season_index, season in enumerate(_season_items(series), 1):
+        if not isinstance(season, dict):
             continue
 
-        for index, item in enumerate(episodes, 1):
-            if not isinstance(item, dict):
+        season_number = season.get("seasonNumber", season_index)
+
+        for episode_index, episode in enumerate(
+            _as_list(season.get("episode")), 1
+        ):
+            if not isinstance(episode, dict):
                 continue
 
-            episode_url = _absolute(item.get("url"))
+            path = _absolute(episode.get("url"))
 
-            if not episode_url or episode_url in seen:
+            if not path or path in seen:
                 continue
 
-            episode_number = item.get(
+            episode_number = episode.get(
                 "episodeNumber",
-                index,
+                episode_index,
             )
 
-            title = item.get("name") or (
+            title = episode.get("name") or (
                 f"{season_number}. Sezon "
                 f"{episode_number}. Bölüm"
             )
 
             result.append({
-                "path": episode_url,
-                "title": title
+                "title": title,
+                "name": title,
+                "path": path,
+                "url": path,
+                "season": season_number,
+                "episode": episode_number,
+                "kind": "episode",
+            })
+
+            seen.add(path)
+
+    return result
+
+
+# ============================================================
+# HOME
+# ============================================================
+
+def get_home(ctx, section):
+    """
+    section boşsa kategori listesini döndürür.
+    section doluysa seçilen kategori sayfasını döndürür.
+    """
+
+    if section:
+        selected = None
+
+        for name, path in ROWS:
+            if section == name or section == path:
+                selected = (name, path)
+                break
+
+        if selected is None:
+            url = _absolute(section)
+        else:
+            url = _absolute(selected[1])
+
+        response = _get(ctx, url)
+        items = _cards(response.text)
+
+        return [{
+            "title": "Diziler",
+            "items": items,
+        }]
+
+    return [
+        {
+            "title": name,
+            "path": path,
+            "url": _absolute(path),
+            "kind": "category",
+        }
+        for name, path in ROWS
+    ]
+
+
+# ============================================================
+# SERIES / CATEGORY PAGE
+# ============================================================
+
+def get_series(ctx, path):
+    url = _absolute(path)
+    response = _get(ctx, url)
+    items = _cards(response.text)
+
+    return [{
+        "title": "Diziler",
+        "items": items,
+    }]
+
+
+# ============================================================
+# SEARCH
+# ============================================================
+
+def search(ctx, query):
+    query = str(query or "").strip()
+
+    if not query:
+        return []
+
+    url = (
+        BASE_URL.rstrip("/")
+        + "/ara?q="
+        + quote(query)
+    )
+
+    response = _get(ctx, url)
+    return _cards(response.text)
+
+
+# ============================================================
+# DETAILS
+# ============================================================
+
+def get_details(ctx, path):
+    url = _absolute(path)
+    response = _get(ctx, url)
+    html = response.text
+
+    soup = BeautifulSoup(html, "html.parser")
+    data = _jsonld_series(html) or {}
+
+    title = (
+        data.get("name")
+        or _text(soup.select_one("h1"))
+        or _text(soup.select_one(".entry-title"))
+    )
+
+    description = (
+        data.get("description")
+        or _text(soup.select_one(".description"))
+        or _text(soup.select_one(".entry-content"))
+    )
+
+    image = data.get("image")
+
+    if isinstance(image, dict):
+        image = image.get("url")
+    elif isinstance(image, list):
+        image = image[0] if image else None
+        if isinstance(image, dict):
+            image = image.get("url")
+
+    if not image:
+        image = _image_url(soup.select_one("img"))
+
+    image = _absolute(image) if image else None
+
+    year = None
+    rating = None
+    duration = None
+
+    for row in soup.select("dl.frows"):
+        for dt in row.select("dt"):
+            label = _text(dt).lower()
+            dd = dt.find_next_sibling("dd")
+            value = _text(dd)
+
+            if "ilk yayın" in label or "yıl" in label:
+                match = re.search(r"\b(19|20)\d{2}\b", value)
+                if match:
+                    year = match.group(0)
+
+            elif "puan" in label or "imdb" in label:
+                rating = value
+
+            elif "süre" in label or "dakika" in label:
+                duration = value
+
+    if not year:
+        date = data.get("startDate", "")
+        match = re.search(r"\b(19|20)\d{2}\b", str(date))
+        if match:
+            year = match.group(0)
+
+    if not rating:
+        rating = data.get("aggregateRating", {})
+        if isinstance(rating, dict):
+            rating = rating.get("ratingValue")
+
+    if not duration:
+        duration = data.get("duration")
+
+    actors = []
+
+    for actor in _as_list(data.get("actor")):
+        if isinstance(actor, dict) and actor.get("name"):
+            actors.append(actor["name"])
+
+    if not actors:
+        for actor in soup.select(
+            ".cast a, .actors a, [itemprop='actor']"
+        ):
+            name = _text(actor)
+            if name and name not in actors:
+                actors.append(name)
+
+    episodes = _episodes(data)
+
+    seasons = []
+    for episode in episodes:
+        season_number = episode.get("season")
+
+        if season_number not in seasons:
+            seasons.append(season_number)
+
+    similar = _cards_from_similar(html)
+    trailers = _trailer_items(html)
+
+    return {
+        "title": title,
+        "name": title,
+        "path": url,
+        "url": url,
+        "poster": image,
+        "image": image,
+        "description": description,
+        "plot": description,
+        "year": year,
+        "rating": rating,
+        "duration": duration,
+        "actors": actors,
+        "seasons": seasons,
+        "episodes": episodes,
+        "similar": similar,
+        "trailers": trailers,
+    }
+
+
+# ============================================================
+# SIMILAR SERIES
+# ============================================================
+
+def _cards_from_similar(html):
+    marker = '"similar":'
+    data = _json_array_after(html, marker)
+
+    if not isinstance(data, list):
+        return []
+
+    results = []
+
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+
+        path = _absolute(
+            item.get("url")
+            or item.get("href")
+            or item.get("link")
+        )
+
+        title = (
+            item.get("title")
+            or item.get("name")
+            or ""
+        )
+
+        if not path or not title:
+            continue
+
+        results.append({
+            "title": title,
+            "name": title,
+            "path": path,
+            "url": path,
+            "poster": _absolute(
+                item.get("image")
+                or item.get("poster")
+            ),
+            "kind": "series",
+        })
+
+    return results
+
+
+# ============================================================
+# TRAILERS
+# ============================================================
+
+def _trailer_items(html):
+    data = _json_array_after(html, '"trailers":')
+
+    if not isinstance(data, list):
+        return []
+
+    results = []
+
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+
+        url = item.get("url") or item.get("src")
+
+        if not url:
+            continue
+
+        results.append({
+            "title": item.get("title") or "Fragman",
+            "name": item.get("title") or "Fragman",
+            "url": _absolute(url),
+            "path": _absolute(url),
+            "kind": "trailer",
+        })
+
+    return results
+
+
+# ============================================================
+# EPISODE SOURCES
+# ============================================================
+
+def get_sources(ctx, path):
+    url = _absolute(path)
+
+    response = _get(
+        ctx,
+        url,
+        referer=BASE_URL,
+        operation="extract",
+    )
+
+    # RSC içeriğindeki kaçışları normalize et.
+    html = response.text.replace('\\"', '"')
+
+    players = _json_array_after(
+        html,
+        '"sources":[',
+    )
+
+    if not isinstance(players, list):
+        return []
+
+    results = []
+    seen = set()
+
+    for item in players:
+        if not isinstance(item, dict):
+            continue
+
+        if item.get("trailer"):
+            continue
+
+        player_url = item.get("src")
+
+        if not isinstance(player_url, str):
+            continue
+
+        player_url = player_url.strip()
+
+        if not player_url.startswith(("https://", "http://")):
+            continue
+
+        host = (urlparse(player_url).hostname or "").lower()
+
+        if not (
+            host == "pichive.online"
+            or host.endswith(".pichive.online")
+        ):
+            continue
+
+        if player_url in seen:
+            continue
+
+        seen.add(player_url)
+
+        language = (
+            item.get("langLabel")
+            or item.get("lang")
+            or "unknown"
+        )
+
+        language = str(language).strip()
+
+        key_language = re.sub(
+            r"[^a-z0-9]+",
+            "-",
+            language.lower(),
+        ).strip("-")
+
+        results.append({
+            "name": item.get("name") or "Pichive",
+            "language": language,
+            "key": "pichive-" + (key_language or "unknown"),
+            "extractor": "pichive",
+            "url": player_url,
+            "referer": PLAYER_REFERER,
+        })
+
+    return results
+
+
+# ============================================================
+# LEGACY RESOLVE
+# ============================================================
+
+def resolve(ctx, path):
+    """
+    Eski SDK çağrıları için uyumluluk.
+    Yeni sistemde get_sources ve extractor kullanılır.
+    """
+
+    return get_sources(ctx, path)
