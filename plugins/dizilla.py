@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 
 ID = "dizilla"
 NAME = "Dizilla"
-VERSION = 5
+VERSION = 6
 TYPE = "series"
 BASE_URL = "https://dizilla.la"
 
@@ -124,11 +124,25 @@ def _cards(html):
 
         poster = _image_url(card.select_one("img"))
 
+        year = None
+        metadata = card.select_one(".mvk-m")
+        if metadata:
+            match = re.match(r"\s*((?:19|20)\d{2})\b", _text(metadata))
+            if match:
+                year = match.group(1)
+
+        if not year:
+            label = card.get("aria-label", "")
+            match = re.search(r",\s*((?:19|20)\d{2})\s*(?:,|$)", label)
+            if match:
+                year = match.group(1)
+
         results.append({"poster_headers": dict(POSTER_HEADERS), 
             "title": title,
             "path": path,
             "url": path,
             "poster": poster,
+            "year": year,
             "kind": "series",
         })
 
