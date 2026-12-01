@@ -7,7 +7,7 @@ import struct
 from urllib.parse import urljoin, urlparse
 
 ID = "pichive"
-VERSION = 9
+VERSION = 7
 ENABLED = True
 
 HOST = "four.pichive.online"
