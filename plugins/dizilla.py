@@ -1,5 +1,3 @@
-CHANNEL = "beta"
-
 import json
 import re
 from urllib.parse import quote, urljoin, urlparse
@@ -24,6 +22,7 @@ PREVIOUS_HOSTS = [
 ]
 
 ENABLED = True
+CHANNEL = "beta"
 
 
 # ============================================================
