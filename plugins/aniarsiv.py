@@ -1,4 +1,3 @@
-CHANNEL = "stable"
 """AniArşiv — ZeroIPTV SDK 3. JSON API, authorized media only."""
 import json
 import re
@@ -11,6 +10,7 @@ TYPE = "series"
 BASE_URL = "https://aniarsiv.com"
 PREVIOUS_HOSTS = ()
 ENABLED = True
+CHANNEL = "stable"
 
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
               "AppleWebKit/537.36 (KHTML, like Gecko) "
