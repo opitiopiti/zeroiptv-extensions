@@ -11,7 +11,7 @@ import re
 # ================================================================
 ID = "dizibox"
 NAME = "DiziBox"
-VERSION = 13
+VERSION = 14
 TYPE = "series"
 BASE_URL = "https://www.dizibox.live"
 PREVIOUS_HOSTS = ("dizibox.live", "www.dizibox.live")
