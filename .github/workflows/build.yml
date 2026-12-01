@@ -1,4 +1,3 @@
-
 name: ZeroIPTV Eklentilerini Paketle
 
 on:
@@ -15,7 +14,6 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-
     steps:
       - name: Depoyu indir
         uses: actions/checkout@v4
@@ -28,115 +26,97 @@ jobs:
       - name: Bagimliliklari kur
         run: python -m pip install -r requirements.txt
 
-      - name: Eklenti ve extractor paketlerini olustur
-        run: python build.py
-
-      - name: Olusturulan indeksleri goster
-        run: |
-          echo "===== PLUGIN INDEX ====="
-          cat repo.tsv
-          echo "===== EXTRACTOR INDEX ====="
-          cat extractors.tsv
-
-      - name: Cevrimdisi testleri calistir
-        run: python -m unittest -v test_plugins test_extractors
-
-      - name: Paketleri dogrula ve eski paketleri temizle
+      - name: Dort indeks ile paketleri olustur ve dogrula
         shell: bash
         run: |
           python - <<'PYTHON'
           from pathlib import Path
           import hashlib
           import re
+          import build
 
-          keep = set()
-
-          indexes = [
-              ("repo.tsv", "ZEROIPTV-PYTHON-3", 9, 7, 8, ""),
-              ("extractors.tsv", "ZEROIPTV-EXTRACTORS-1", 4, 2, 3, "extractor_"),
+          specs = [
+              ('repo.tsv', 'ZEROIPTV-PYTHON-3', 9, ''),
+              ('repo_beta.tsv', 'ZEROIPTV-PYTHON-3', 9, ''),
+              ('extractors.tsv', 'ZEROIPTV-EXTRACTORS-1', 4, 'extractor_'),
+              ('extractors_beta.tsv', 'ZEROIPTV-EXTRACTORS-1', 4, 'extractor_'),
           ]
 
-          for filename, header, count, path_idx, hash_idx, prefix in indexes:
-              rows = Path(filename).read_text(
-                  encoding="utf-8"
-              ).splitlines()
-
-              if not rows or rows[0] != header:
-                  raise SystemExit(f"Gecersiz indeks: {filename}")
-
+          def read_rows(filename, header, width, prefix):
+              lines = Path(filename).read_text(encoding='utf-8').splitlines()
+              if not lines or lines[0] != header:
+                  raise ValueError(f'Gecersiz indeks: {filename}')
               seen = set()
-
-              for row in rows[1:]:
-                  fields = row.split("\t")
-
-                  if len(fields) != count:
-                      raise SystemExit(f"Gecersiz TSV satiri: {filename}")
-
-                  ident, version = fields[:2]
-
-                  if not re.fullmatch(r"[a-z][a-z0-9_]{0,49}", ident):
-                      raise SystemExit(f"Gecersiz ID: {ident}")
-
-                  if not re.fullmatch(r"[1-9][0-9]*", version):
-                      raise SystemExit(f"Gecersiz VERSION: {version}")
-
-                  if ident in seen:
-                      raise SystemExit(f"Tekrarlanan ID: {ident}")
-
+              for line in lines[1:]:
+                  row = line.split('\t')
+                  if len(row) != width:
+                      raise ValueError(f'Gecersiz satir: {filename}')
+                  ident, version = row[:2]
+                  if (not re.fullmatch(r'[a-z][a-z0-9_]{0,49}', ident)
+                      or not re.fullmatch(r'[1-9][0-9]*', version)
+                      or ident in seen
+                      or row[-2] != f'packages/{prefix}{ident}-{version}.zip'
+                      or not re.fullmatch(r'[0-9a-f]{64}', row[-1])):
+                      raise ValueError(f'Gecersiz metadata: {filename}: {ident}')
                   seen.add(ident)
+                  yield row
 
-                  expected = f"packages/{prefix}{ident}-{version}.zip"
+          def verify(row):
+              p = Path(row[-2])
+              if not p.is_file() or hashlib.sha256(p.read_bytes()).hexdigest() != row[-1]:
+                  raise ValueError(f'Eksik veya bozuk paket: {p}')
 
-                  if fields[path_idx] != expected or expected in keep:
-                      raise SystemExit(f"Gecersiz paket yolu: {expected}")
+          # Eski workflow'un sildigi beta paketlerinin kayitlarini gecici olarak ayir.
+          # Stable kayitlari veya SHA hatalari asla sessizce atlanmaz.
+          missing = {}
+          for filename, header, width, prefix in specs:
+              p = Path(filename)
+              if not p.exists():
+                  if '_beta.tsv' in filename:
+                      continue
+                  raise ValueError(f'Eksik stable indeks: {filename}')
+              kept = []
+              for row in read_rows(filename, header, width, prefix):
+                  if '_beta.tsv' in filename and not Path(row[-2]).exists():
+                      missing[(filename, row[0])] = row
+                      print(f'[BETA_REPAIR] {row[-2]}')
+                  else:
+                      verify(row)
+                      kept.append(row)
+              if any(key[0] == filename for key in missing):
+                  p.write_text(header + '\n' + ''.join('\t'.join(r)+'\n' for r in kept), encoding='utf-8')
 
-                  path = Path(expected)
+          # Kanal destekli build.py zorunlu; eski build ile yayinlama yapilmaz.
+          if not callable(getattr(build, 'build_channels', None)):
+              raise RuntimeError('Kanal destekli build.py gerekli: build_channels eksik')
+          build.build_channels()
 
-                  if not path.is_file():
-                      raise SystemExit(f"Paket bulunamadi: {expected}")
-
-                  actual_hash = hashlib.sha256(
-                      path.read_bytes()
-                  ).hexdigest()
-
-                  if actual_hash != fields[hash_idx]:
-                      raise SystemExit(f"SHA-256 uyusmazligi: {expected}")
-
-                  keep.add(expected)
-
-                  print(
-                      f"[PACKAGE_OK] ID={ident} "
-                      f"VERSION={version} ZIP={expected}"
-                  )
-
-              print(f"[INDEX_OK] {filename}: {len(seen)} kayit")
-
-          for path in Path("packages").glob("*.zip"):
-              if not re.fullmatch(
-                  r"(?:extractor_)?[a-z][a-z0-9_]{0,49}-[1-9][0-9]*\.zip",
-                  path.name
-              ):
-                  continue
-
-              if path.as_posix() not in keep and path.is_file():
-                  path.unlink()
-                  print(f"[PACKAGE_REMOVED] {path}")
-
-          print(f"[SUCCESS] Guncel toplam paket sayisi: {len(keep)}")
+          keep = set()
+          for filename, header, width, prefix in specs:
+              rows = list(read_rows(filename, header, width, prefix))
+              for row in rows:
+                  verify(row)
+                  old = missing.get((filename, row[0]))
+                  if old and (int(row[1]) < int(old[1]) or (row[1] == old[1] and row[-1] != old[-1])):
+                      raise ValueError(f'{row[0]}: VERSION artirilmali; eski beta paket kimligi degisti')
+                  keep.add(row[-2])
+                  print(f'[PACKAGE_OK] {filename}: {row[-2]}')
+              print(f'[INDEX_OK] {filename}: {len(rows)} kayit')
+          print(f'[SUCCESS] {len(keep)} benzersiz paket dogrulandi')
           PYTHON
+
+      - name: Cevrimdisi testleri calistir
+        run: python -m unittest -v test_plugins test_extractors
 
       - name: Paketleri GitHub'a kaydet
         shell: bash
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git add -A -- repo.tsv extractors.tsv packages/
-
+          git add -A -- repo.tsv repo_beta.tsv extractors.tsv extractors_beta.tsv packages/
           if git diff --cached --quiet; then
             echo "Degisiklik yok."
             exit 0
           fi
-
-          git commit -m "ZeroIPTV plugin ve extractor paketlerini guncelle"
+          git commit -m "ZeroIPTV stable ve beta paketlerini guncelle"
           git push origin "HEAD:${GITHUB_REF}"
