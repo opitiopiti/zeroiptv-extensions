@@ -6,7 +6,7 @@ from bs4 import BeautifulSoup
 
 ID = "jetfilmizle"
 NAME = "JetFilmizle"
-VERSION = 7
+VERSION = 8
 TYPE = "movie"
 BASE_URL = "https://jetfilmizle.eu"
 PREVIOUS_HOSTS = ("jetfilmizle.app", "jetfilmizle.tv", "jetfilmizle.com", "jetfilmizle.now")
