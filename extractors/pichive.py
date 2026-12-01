@@ -7,15 +7,18 @@ import struct
 from urllib.parse import urlparse
 
 ID = "pichive"
-VERSION = 5
+VERSION = 6
 ENABLED = True
 
 HOST = "four.pichive.online"
-DEFAULT_GATE_PREFIX = "-bqo2kfxZB"
 BASE36_CHARS = "0123456789abcdefghijklmnopqrstuvwxyz"
 
 HEADERS = {
-    "User-Agent": "ZeroIPTV/2.1.0",
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/137.0.0.0 Safari/537.36"
+    ),
     "Accept": (
         "text/html,application/xhtml+xml,"
         "application/xml;q=0.9,*/*;q=0.8"
@@ -72,14 +75,14 @@ def _sha256_words(text):
     return list(struct.unpack(">8I", digest))
 
 
-def _extract_gate_prefix(html, default=DEFAULT_GATE_PREFIX):
+def _extract_gate_prefix(html):
     match = re.search(
         r"window\.NP_GATE\s*=.*?String\.fromCharCode\s*\(\s*([0-9,\s]+)\s*\)",
         html,
         re.DOTALL,
     )
     if not match:
-        return default
+        return None
 
     try:
         codes = [
@@ -87,13 +90,13 @@ def _extract_gate_prefix(html, default=DEFAULT_GATE_PREFIX):
             for part in match.group(1).split(",")
             if part.strip()
         ]
-        return bytes(codes).decode("latin1") if codes else default
+        return bytes(codes).decode("latin1") if codes else None
     except ValueError:
-        return default
+        return None
 
 
 def _solve_gate(gate, prefix, max_iter=100_000_000):
-    if not isinstance(gate, dict):
+    if not prefix or not isinstance(gate, dict):
         return ""
 
     node = gate.get("n")
