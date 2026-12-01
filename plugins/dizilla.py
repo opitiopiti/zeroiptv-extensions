@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 
 ID = "dizilla"
 NAME = "Dizilla"
-VERSION = 4
+VERSION = 5
 TYPE = "series"
 BASE_URL = "https://dizilla.la"
 
