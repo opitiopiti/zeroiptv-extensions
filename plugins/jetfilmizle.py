@@ -9,8 +9,8 @@ ID = "jetfilmizle"
 NAME = "JetFilmizle"
 VERSION = 7
 TYPE = "movie"
-BASE_URL = "https://jetfilmizle.app"
-PREVIOUS_HOSTS = ("jetfilmizle.tv", "jetfilmizle.com", "jetfilmizle.now")
+BASE_URL = "https://jetfilmizle.eu"
+PREVIOUS_HOSTS = ("jetfilmizle.app", "jetfilmizle.tv", "jetfilmizle.com", "jetfilmizle.now")
 ENABLED = True
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
