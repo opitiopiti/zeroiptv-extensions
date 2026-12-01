@@ -1,3 +1,4 @@
+CHANNEL = "stable"
 
 import json
 import re
@@ -25,17 +26,7 @@ def _valid_host(url):
     try:
         parsed = urlparse(url)
         host = (parsed.hostname or "").lower()
-
-        return (
-            parsed.scheme == "https"
-            and not parsed.username
-            and not parsed.password
-            and (
-                host == HOST
-                or host.endswith(".pichive.online")
-            )
-        )
-
+        return parsed.scheme == "https" and not parsed.username and not parsed.password and (host == HOST or host.endswith(".pichive.online"))
     except Exception:
         return False
 
@@ -50,12 +41,8 @@ def _extract_config(html):
         return None
 
     try:
-        config, _ = json.JSONDecoder().raw_decode(
-            html[match.end():].lstrip()
-        )
-
+        config, _ = json.JSONDecoder().raw_decode(html[match.end():].lstrip())
         return config if isinstance(config, dict) else None
-
     except (ValueError, TypeError):
         return None
 
@@ -79,30 +66,19 @@ def resolve(ctx, source):
     )
 
     status = response.status_code
-
     if status in (401, 403):
-        raise RuntimeError(
-            f"Pichive: iframe HTTP {status}; "
-            "authorized access required"
-        )
-
+        raise RuntimeError(f"Pichive: iframe HTTP {status}; authorized access required")
     if status == 429:
-        raise RuntimeError(
-            "Pichive: HTTP 429; rate limit exceeded"
-        )
-
+        raise RuntimeError("Pichive: HTTP 429; rate limit exceeded")
     if not 200 <= status < 300:
-        raise RuntimeError(
-            f"Pichive: iframe HTTP {status}"
-        )
+        raise RuntimeError(f"Pichive: iframe HTTP {status}")
 
     config = _extract_config(response.text)
 
     if not config:
-        raise ValueError(
-            "Pichive: NP_CONFIG not found"
-        )
+        raise ValueError("Pichive: NP_CONFIG not found")
 
+    # Do not attempt to bypass a protected player gate.
     if config.get("gate"):
         raise RuntimeError(
             "Pichive: protected player gate detected; "
@@ -123,24 +99,20 @@ def resolve(ctx, source):
 
         master = item.get("master")
 
-        if isinstance(master, str) and master.startswith(
-            "https://"
-        ):
+        if isinstance(master, str) and master.startswith("https://"):
             selected = item
             break
 
     if not selected:
-        raise ValueError(
-            "Pichive: no usable master playlist"
-        )
+        raise ValueError("Pichive: no usable master playlist")
 
     media_url = selected["master"]
 
     media_headers = {
         "User-Agent": HEADERS["User-Agent"],
+        "Referer": response.url,
         "Accept": "*/*",
         "Accept-Language": HEADERS["Accept-Language"],
-        "Referer": response.url,
     }
 
     subtitles = []

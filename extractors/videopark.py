@@ -1,3 +1,4 @@
+CHANNEL = "stable"
 ID = "videopark"
 VERSION = 1
 ENABLED = True

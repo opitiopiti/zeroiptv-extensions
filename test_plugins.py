@@ -124,9 +124,10 @@ class BuildTests(unittest.TestCase):
             source.write_text('ID="sample"\nNAME="Sample"\nVERSION=1\nTYPE="mixed"\nBASE_URL="https://example.com"\nPREVIOUS_HOSTS=()\nENABLED=True\nraise RuntimeError("must not execute")\n'+''.join(f'def {fn}(ctx, arg): return {{}}\n' for fn in ('search','get_details','resolve','get_movies')))
             self.assertEqual(build.inspect_source(source)[1], ['filmler'])
     def test_deterministic_packages(self):
-        before=(ROOT/'repo.tsv').read_bytes()
-        build.build()
-        self.assertEqual((ROOT/'repo.tsv').read_bytes(),before)
+        names = ('repo.tsv', 'repo_beta.tsv', 'extractors.tsv', 'extractors_beta.tsv')
+        before = {name: (ROOT/name).read_bytes() for name in names}
+        build.build_channels()
+        self.assertEqual({name: (ROOT/name).read_bytes() for name in names}, before)
 
 
 class AniarsivTests(unittest.TestCase):

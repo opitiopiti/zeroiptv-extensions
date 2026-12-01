@@ -1,3 +1,4 @@
+CHANNEL = "stable"
 """OK.ru public player metadata; independent SDK 3 implementation."""
 ID = 'okru'
 VERSION = 1

@@ -1,3 +1,4 @@
+CHANNEL = "stable"
 ID = "streamwish"
 VERSION = 1
 ENABLED = True

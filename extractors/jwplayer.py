@@ -1,3 +1,4 @@
+CHANNEL = "stable"
 ID = "jwplayer"
 VERSION = 1
 ENABLED = True

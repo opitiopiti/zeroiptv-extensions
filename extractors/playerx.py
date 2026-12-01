@@ -1,3 +1,4 @@
+CHANNEL = "stable"
 ID = "playerx"
 VERSION = 1
 ENABLED = True

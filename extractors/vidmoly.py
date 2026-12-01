@@ -1,3 +1,4 @@
+CHANNEL = "stable"
 ID = "vidmoly"
 VERSION = 1
 ENABLED = True

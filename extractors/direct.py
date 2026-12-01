@@ -1,3 +1,4 @@
+CHANNEL = "stable"
 ID = "direct"
 VERSION = 1
 ENABLED = True

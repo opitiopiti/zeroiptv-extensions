@@ -1,3 +1,4 @@
+CHANNEL = "beta"
 
 import json
 import re
@@ -22,7 +23,7 @@ PREVIOUS_HOSTS = [
     "dizilla.la",
 ]
 
-ENABLED = False
+ENABLED = True
 
 
 # ============================================================

@@ -1,3 +1,4 @@
+CHANNEL = "stable"
 ID = "dbx"
 VERSION = 1
 ENABLED = True

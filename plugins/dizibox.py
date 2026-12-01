@@ -1,3 +1,4 @@
+CHANNEL = "stable"
 """ZeroIPTV — DiziBox (SDK 3). Tek dosyalık eklenti."""
 
 from urllib.parse import urljoin, urlsplit, urlunsplit, quote_plus, unquote_to_bytes, parse_qsl, urlencode

@@ -108,5 +108,85 @@ def build_extractors():
     require(len(rows)<=101,'Çok fazla extractor')
     (ROOT/'extractors.tsv').write_text('\n'.join(rows)+'\n',encoding='utf-8')
 
+
+import shutil
+import tempfile
+
+def channel(file):
+    values = [ast.literal_eval(n.value) for n in ast.parse(file.read_text(encoding="utf-8")).body if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "CHANNEL" for t in n.targets)]
+    require(len(values) <= 1 and (not values or values[0] in ("stable", "beta")), f"{file}: CHANNEL hatalı")
+    return values[0] if values else None
+
+def read_index(root, name, header, width):
+    path = root / name
+    if not path.exists(): return {}
+    lines = path.read_text(encoding="utf-8").splitlines()
+    require(bool(lines) and lines[0] == header, f"{name}: başlık hatalı")
+    result = {}
+    for line in lines[1:]:
+        fields = line.split("\t")
+        require(len(fields) == width and fields[0] not in result, f"{name}: satır hatalı")
+        ident, ver = fields[:2]
+        require(re.fullmatch(r"[a-z][a-z0-9_]{0,49}", ident) and re.fullmatch(r"[1-9][0-9]*", ver), "ID/VERSION hatalı")
+        expected = f"packages/{'extractor_' if width == 4 else ''}{ident}-{ver}.zip"
+        require(fields[-2] == expected, "Paket yolu hatalı")
+        package = root / expected
+        require(package.is_file() and hashlib.sha256(package.read_bytes()).hexdigest() == fields[-1], f"Eksik veya bozuk paket: {expected}")
+        result[ident] = fields
+    return result
+
+def build_channels():
+    global ROOT
+    live = ROOT
+    specs = [("plugins", "repo.tsv", "repo_beta.tsv", "ZEROIPTV-PYTHON-3", 9), ("extractors", "extractors.tsv", "extractors_beta.tsv", "ZEROIPTV-EXTRACTORS-1", 4)]
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = Path(tmp)
+        for folder in ("plugins", "extractors", "common"):
+            if (live/folder).exists(): shutil.copytree(live/folder, stage/folder)
+        for folder in ("plugins", "extractors"):
+            for file in (stage/folder).glob("*.py"):
+                raw = file.read_bytes()
+                file.write_bytes(re.sub(rb"(?m)^CHANNEL[ \t]*=[^\r\n]*(?:\r?\n|$)", b"", raw))
+        try:
+            ROOT = stage
+            build(); build_extractors()
+        finally: ROOT = live
+        outputs = {}; packages = {}
+        for folder, stable_name, beta_name, header, width in specs:
+            old = read_index(live, stable_name, header, width)
+            previous_beta = read_index(live, beta_name, header, width)
+            fresh = read_index(stage, stable_name, header, width)
+            stable = {}; beta = {}
+            for ident, row in fresh.items():
+                mode = channel(live/folder/(ident+".py"))
+                # Existing unchanged sources stay stable; new/changed sources default to beta.
+                if mode is None: mode = "stable" if old.get(ident) == row else "beta"
+                for prior in (old.get(ident), previous_beta.get(ident)):
+                    if prior:
+                        require(int(row[1]) >= int(prior[1]), f"{ident}: VERSION düşürülemez")
+                        # Promotion changes only CHANNEL metadata; use identical version with identical package bytes.
+                        require(row[1] != prior[1] or row[-1] == prior[-1], f"{ident}: VERSION artırılmalı")
+                if mode == "stable": stable[ident] = row
+                elif ident in old: stable[ident] = old[ident]
+                beta[ident] = row
+                packages[row[-2]] = stage/row[-2]
+            # Missing or disabled sources are removed from both channels.
+            for name, rows in ((stable_name, stable), (beta_name, beta)):
+                require(len(rows) <= 100, "Kanal sınırı")
+                outputs[name] = header + "\n" + "".join("\t".join(rows[k])+"\n" for k in sorted(rows))
+        # No existing package can be overwritten with different bytes.
+        for relative, source in packages.items():
+            dest = live/relative
+            require(not dest.exists() or dest.read_bytes() == source.read_bytes(), f"Paket değişmezliği: {relative}")
+        (live/"packages").mkdir(exist_ok=True)
+        for relative, source in packages.items(): shutil.copyfile(source, live/relative)
+        for name, content in outputs.items(): (live/name).write_text(content, encoding="utf-8")
+        keep = set()
+        for _, stable_name, beta_name, header, width in specs:
+            for name in (stable_name, beta_name):
+                keep.update(row[-2] for row in read_index(live,name,header,width).values())
+        for path in (live/"packages").glob("*.zip"):
+            if re.fullmatch(r"[a-z][a-z0-9_]*-[1-9][0-9]*\.zip",path.name) and path.relative_to(live).as_posix() not in keep: path.unlink()
+
 if __name__ == '__main__':
-    build(); build_extractors()
+    build_channels()

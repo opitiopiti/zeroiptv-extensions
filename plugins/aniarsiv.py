@@ -1,3 +1,4 @@
+CHANNEL = "stable"
 """AniArşiv — ZeroIPTV SDK 3. JSON API, authorized media only."""
 import json
 import re

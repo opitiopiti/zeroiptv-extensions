@@ -1,3 +1,4 @@
+CHANNEL = "stable"
 ID = "tau"
 VERSION = 1
 ENABLED = True
