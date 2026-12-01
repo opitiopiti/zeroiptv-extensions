@@ -1,4 +1,3 @@
-CHANNEL = "stable"
 """JetFilmizle — ZeroIPTV SDK 3. Authorized sources: subtitled, dubbed and domestic groups."""
 import json
 import re
@@ -12,6 +11,7 @@ TYPE = "movie"
 BASE_URL = "https://jetfilmizle.eu"
 PREVIOUS_HOSTS = ("jetfilmizle.app", "jetfilmizle.tv", "jetfilmizle.com", "jetfilmizle.now")
 ENABLED = True
+CHANNEL = "stable"
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
       "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36")
