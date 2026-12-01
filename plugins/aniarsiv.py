@@ -5,7 +5,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 ID = "aniarsiv"
 NAME = "AniArşiv"
-VERSION = 5
+VERSION = 6
 TYPE = "series"
 BASE_URL = "https://aniarsiv.com"
 PREVIOUS_HOSTS = ()
