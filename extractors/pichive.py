@@ -7,7 +7,7 @@ import struct
 from urllib.parse import urljoin, urlparse
 
 ID = "pichive"
-VERSION = 7
+VERSION = 10
 ENABLED = True
 
 HOST = "four.pichive.online"
@@ -202,8 +202,10 @@ def resolve(ctx, source):
     )
 
     status = response.status_code
+    print(f"[PICHIVE] iframe status={status} url={getattr(response, 'url', None) or url}")
     if status in (401, 403):
-        raise RuntimeError(f"Pichive: iframe HTTP {status}; authorized access required")
+        detail = "Cloudflare access blocked" if "Sorry, you have been blocked" in response.text else "authorized access required"
+        raise RuntimeError(f"Pichive: iframe HTTP {status}; {detail}")
     if status == 429:
         raise RuntimeError("Pichive: HTTP 429; rate limit exceeded")
     if not 200 <= status < 300:
@@ -274,14 +276,21 @@ def resolve(ctx, source):
 
         subtitles.append({
             "url": signed_sub_url,
-            "lang": item.get("lang") or "unknown",
+            "language": item.get("language") or item.get("lang") or "unknown",
+            "mimeType": (
+                "application/x-subrip"
+                if urlparse(signed_sub_url).path.lower().endswith(".srt")
+                else "text/vtt"
+            ),
             "label": item.get("label") or "Subtitle",
         })
 
+    print(f"[PICHIVE] resolved media; subtitles={len(subtitles)}; mimeType=application/x-mpegURL")
+
     return {
         "url": media_url,
-        "mimeType": "application/vnd.apple.mpegurl",
-        "headers": media_headers,
-        "manifestHeaders": media_headers,
+        "mimeType": "application/x-mpegURL",
+        "headers": dict(media_headers),
+        "manifestHeaders": dict(media_headers),
         "subtitles": subtitles,
     }
