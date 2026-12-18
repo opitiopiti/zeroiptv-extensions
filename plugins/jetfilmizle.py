@@ -6,10 +6,10 @@ from bs4 import BeautifulSoup
 
 ID = "jetfilmizle"
 NAME = "JetFilmizle"
-VERSION = 8
+VERSION = 9
 TYPE = "movie"
-BASE_URL = "https://jetfilmizle.eu"
-PREVIOUS_HOSTS = ("jetfilmizle.app", "jetfilmizle.tv", "jetfilmizle.com", "jetfilmizle.now")
+BASE_URL = "https://jetfilmizle.uk"
+PREVIOUS_HOSTS = ("jetfilmizle.eu", "jetfilmizle.app", "jetfilmizle.tv", "jetfilmizle.com", "jetfilmizle.now")
 ENABLED = True
 CHANNEL = "stable"
 
