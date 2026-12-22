@@ -47,7 +47,16 @@ zeroiptv-extensions/
 └── .github/workflows/
 ```
 
-DiziBox 15, bu depoda SDK 4'e geçirilen ilk sağlayıcıdır. Diğer sağlayıcılar eski sözleşmeleriyle korunmuştur; TMDB ekranından yayın bulabilmeleri için sırayla `find_sources` eklenmelidir. Eski SDK 3 sağlayıcılarının indekste görünmesi tek başına SDK 4 desteği demek değildir. Extractor sözleşmesi değişmediğinden mevcut extractor'lar yeniden kullanılabilir.
+Güncel SDK4 geçiş paketleri (yayımlama durumu GitHub indeksinden doğrulanmalıdır):
+
+| Sağlayıcı | Sürüm | Tür | Eşleşme yöntemi |
+|---|---:|---|---|
+| DiziBox | 16 | Dizi | Merkezi bölüm URL şablonları |
+| DiziYou | 2 | Dizi | Merkezi bölüm URL şablonu |
+| JetFilmizle | 10 | Film | Merkezi film URL şablonları |
+| AniArşiv | 7 | Anime | JSON API, anime ve bölüm kimliği |
+
+Eski SDK3 fonksiyonları mevcut oldukları yerlerde korunur. Diğer sağlayıcıların indekste görünmesi SDK4 desteği anlamına gelmez. Extractor sözleşmesi değişmemiştir.
 
 ## 3. Metadata ve fonksiyon sözleşmesi
 
@@ -106,6 +115,9 @@ movie = {
 | `tmdb_id` | int | Pozitif TMDB katalog kimliği |
 | `media_type` | str | `tv` veya `movie` |
 | `title`, `original_title` | str | Yerelleştirilmiş/orijinal başlık |
+| `title_candidates` | list[str], isteğe bağlı | Android başlık adayları |
+| `slug_candidates` | list[str], isteğe bağlı | Android URL kimliği adayları |
+| `candidate_paths` | list[str], isteğe bağlı | Runtime tarafından üretilen relatif yollar |
 | `year` | int veya None | Varsa filmin veya dizinin başlangıç yılı |
 | `is_anime` | bool | Anime olup olmadığı |
 | `language` | str | TMDB katalog dili |
@@ -115,17 +127,45 @@ movie = {
 
 Film isteğinde sezon/bölüm alanları yoktur. TMDB ID'yi siteye zorla göndermeyin; doğrulanmış bir eşleme tablosu varsa yerel kimlik olarak kullanabilirsiniz. Tercih alanı verilmediyse her iki doğrulanmış Türkçe yayın türü döndürülebilir. Geçerli olmayan bir tercih varsa açık hata verin.
 
-### Eşleşme yöntemi — DiziBox örneği
+### 4.1. Android merkezi URL motoru
 
-DiziBox'taki kullanılan bölüm kalıbı:
+Yeni Android sürümü başlık ve slug adaylarını merkezi olarak üretir. Python runtime, eklentinin bildirdiği şablonları genişletir ve `candidate_paths` alanını `find_sources` fonksiyonuna iletir. Eklenti kendi sitesinin URL biçimini tanımlar; gerçek içerik doğrulaması yine eklentiye aittir.
 
-```text
-/<dizi-slug>-<sezon>-sezon-<bölüm>-bolum-izle/
+```python
+# DiziBox v16
+EPISODE_PATTERNS = (
+    "/{slug}-{season}-sezon-{episode}-bolum-izle/",
+    "/{slug}-{season}-sezon-{episode}-bolum-hd-izle/",
+    "/{slug}-{season}-sezon-{episode}-bolum-full-izle/",
+    "/{slug}-{season}-sezon-{episode}-bolum/",
+)
+
+# DiziYou v2 (ayrı eklenti dosyasında)
+EPISODE_PATTERNS = (
+    "/{slug}-{season}-sezon-{episode}-bolum/",
+)
+
+# JetFilmizle v10 (ayrı eklenti dosyasında)
+MOVIE_PATTERNS = ("/film/{slug}/", "/film/{slug}-{year}/")
 ```
 
-Eklenti `original_title` ile başlar; noktalama ve Türkçe karakterleri sitenin slug düzenine göre normalleştirir, gerekirse `title` ve yıl eklenmiş sınırlı adayları dener. Bu yöntem sitenin genel arama sayfasını veya tüm kataloğunu çekmek zorunda değildir. Başlık/slug, sezon, bölüm ve varsa dizi yılı ile eşleşme denetlenir. Canonical/OG URL ve yönlendirmeler katı kontrol edilir. Farklı bir bölüm veya uyuşmayan başlık/yıl reddedilir.
+- Şablonlar üst düzey list veya tuple olmalıdır. TV şablonunda `{slug}`, `{season}`, `{episode}` zorunludur; film şablonunda `{slug}` zorunlu, sezon ve bölüm yasaktır. `{year}` isteğe bağlıdır.
+- Sayısal alanlarda `:02d`, `:03d`, `:04d` desteklenir. Yıl bilinmiyorsa yıl gerektiren şablon atlanır.
+- Şablonlar siteye göre relatif yollardır; tam URL, query, fragment ve üst dizine geçiş kullanılmaz. Şablon uzunluğu en fazla 240 karakterdir.
+- Runtime en fazla 12 şablon, 32 slug ve 192 benzersiz yol üretir. Slug önceliğini korur ve her slug için şablonları sırayla genişletir. Bu sınırlar HTTP isteklerinin otomatik olarak 192 olması gerektiği anlamına gelmez.
+- Geçerli adaylar üretildiğinde runtime `template_aware=True` bildirir. Android eski başlık başına tekrar çağrı akışına güvenmez; eklenti gereken adayları tek `find_sources` çağrısında değerlendirmelidir.
+- `candidate_paths` yoksa, boşsa veya geçersizse eski Android sürümleri için sınırlı yerel aday üretimi korunmalıdır. Adayları siteye özgü izinli yollarla doğrulayın. İlk kesin eşleşmede durun.
+- HTTP 200 tek başına yeterli değildir. Başlık, sezon, bölüm, mevcut yıl kanıtı, canonical/OG ve yönlendirme kontrollerini sağlayıcıya göre uygulayın. Orijinal oynatma URL'sini normalleştirme uğruna değiştirmeyin.
 
-Her sağlayıcının URL yapısı kendisine aittir, DiziBox kalıbını diğer sağlayıcılara körü körüne kopyalamayın. Başlık aynı olan iki yapımda yıl veya başka kesin kimlik bulunmuyorsa %100 eşleşme garantisi yoktur; şüpheli kaynakları vermeyin. Gerekirse sağlayıcıya özgü doğrulanmış eşleme/alias tablosu ekleyin.
+### 4.2. AniArşiv v7 — sezon içermeyen anime yolları
+
+AniArşiv'in kullanıcı arayüzündeki bölüm adresi `/#/izle/<anime-slug>-<episode>-bolum` biçimindedir. Fragment HTTP isteğinde sunucuya gönderilmez. Mevcut JSON API akışı korunur: `/api/anime/<slug>` ile anime kimliği ve bölüm listesi doğrulanır, yalnız eşleşen bölüm için `/api/bolum/<episode-slug>` kullanılır.
+
+Android TV şablonu sezon alanını zorunlu tuttuğundan AniArşiv `EPISODE_PATTERNS` tanımlamaz; başlık ve slug adaylarını doğrudan işler. v7 yalnız sezon 1'i destekler; sezon ofseti tahmin edilmez. API kaynak dilini doğrulamadığı için açık `tr-sub` veya `tr-dub` tercihinde boş liste döner. Tercih yoksa eski `unknown` kaynakları dönebilir; bu kaynaklar SDK4 Türkçe dil seçimi için uygun değildir. Dolayısıyla SDK4 fonksiyonunun bulunması, AniArşiv'in mevcut iki dil seçeneğiyle oynatılabildiğini garanti etmez.
+
+### 4.3. Sağlayıcıya özgü kurallar
+
+DiziBox ve DiziYou bölüm kimliğini doğrular. JetFilmizle film başlığı ve mevcut açık yıl bilgilerini kontrol eder; yerli Türkçe kaynaklar v10'da `tr-dub` kategorisine eşlenir, SDK3 yerli kategorisi korunur. Yıl kanıtı bulunmadığında aynı adlı yapımların kesin ayrımı garanti edilmez. Şüpheli eşleşmeleri reddedin; doğrulanmamış site yolları veya dil bilgisi uydurmayın.
 
 ## 5. Kaynak keşfi ve kesin yayın dili
 
@@ -335,7 +375,7 @@ response = ctx.request("HEAD", "https://example.com/authorized/media.mp4", raise
 
 ## 9. Stable, Beta, sürüm ve yayınlama
 
-`CHANNEL = "beta"` ile yeni paket önce Beta kanalına alınabilir. Test tamamlanınca sadece CHANNEL satırını `"stable"` yapın; bu satır ZIP'e girmez ve içeriği değişmediyse VERSION aynı kalabilir. CHANNEL belirtilmezse yeni/değişen paket Beta'da, değişmeyen Stable paket Stable'da kalır. Beta indeksinde tüm etkin kaynaklar yer alır. Bu paket DiziBox 15'i Stable ve Beta indekslerine ekler; eski SDK3 fonksiyonları geçiş için korunur.
+`CHANNEL = "beta"` ile yeni paket önce Beta kanalına alınabilir. Test tamamlanınca sadece CHANNEL satırını `"stable"` yapın; bu satır ZIP'e girmez ve içeriği değişmediyse VERSION aynı kalabilir. CHANNEL belirtilmezse yeni/değişen paket Beta'da, değişmeyen Stable paket Stable'da kalır. Beta indeksinde tüm etkin kaynaklar yer alır. Güncel geçiş paketleri stable olarak tanımlanmıştır; gerçek yayımlama durumunu build sonrası indekslerden doğrulayın.
 
 - Aynı VERSION ile farklı ZIP yayımlanamaz. Kod/metadata değişiminde VERSION artırın.
 - Geri dönüş için eski kaynak kodunu daha büyük VERSION ile tekrar paketleyin. VERSION düşürülmez.
@@ -372,6 +412,11 @@ SDK 4 katalog-only sağlayıcılarda build TYPE'a göre bölüm alanını üreti
 
 ## 10. Test listesi
 
+`test_plugins.py` sağlayıcı sözleşmesini, `test_extractors.py` medya çözücülerini çevrimdışı fixture ile sınar. Android veya VPS üzerinde çalışmazlar. Yeni URL adayları eklenince fixture yanıtları ve beklenen istek sırası da güncellenmelidir; eksik URL fixture kaydı gerçek site hatası değildir. Testleri kaldırarak build hatasını gizlemeyin.
+
+- [ ] Merkezi şablonlar, boş/geçersiz adaylar, eski host fallback ve alternatif URL biçimleri sınandı mı?
+- [ ] AniArşiv sezon ve doğrulanmamış dil kısıtları korundu mu?
+
 Her sağlayıcıyı güncellerken gerçek kaynak erişim hakkı bulunan HTML/API örneklerinden hassas bilgileri temizleyip çevrimdışı fixture testleri oluşturun.
 
 - [ ] Film, dizi ve anime kapsamı doğru mu; desteklenmeyen tür `[]` dönüyor mu?
@@ -389,13 +434,13 @@ Her sağlayıcıyı güncellerken gerçek kaynak erişim hakkı bulunan HTML/API
 
 ## 11. SDK 3'ten geçiş — yalnız geriye uyumluluk için
 
-DiziBox mevcut kullanıcıların SDK 3 akışını bozmasın diye eski fonksiyonlarını korur. Yeni SDK 4 sağlayıcıları bunlara ihtiyaç duymaz. Eski feed'leri tutan bir eklenti varsa build, dört feed fonksiyonundan gerçekten bulunanların bölüm listesini üretir ve eski `search(ctx, query)`, `get_details(ctx, path)`, `resolve(ctx, path)` fonksiyonlarını zorunlu tutar.
+DiziBox, JetFilmizle ve AniArşiv mevcut SDK3 fonksiyonlarını korur. Yeni SDK 4 sağlayıcıları bunlara ihtiyaç duymaz. Eski feed'leri tutan bir eklenti varsa build, dört feed fonksiyonundan gerçekten bulunanların bölüm listesini üretir ve eski `search(ctx, query)`, `get_details(ctx, path)`, `resolve(ctx, path)` fonksiyonlarını zorunlu tutar.
 
 - `get_home(ctx, page=1)`, `get_series(ctx, page=1)`, `get_movies(ctx, page=1)`, `get_animes(ctx, page=1)` → `{"items": [...], "next": bool}`.
 - Eski kart alanları: path, title, poster, label, kind (`series`, `movie`, `episode`).
 - `search(ctx, query)` aynı kart sözleşmesini kullanır.
 - `get_details(ctx, path)` → path, title, poster, plot, episodes, complete; episode öğeleri: path, title, season, number.
-- Legacy `get_sources(ctx, path)` eski seçilebilir kaynak listesidir; `sub`, `dub`, `local`, `unknown` gibi eski kategoriler SDK3 ile uyumludur. Yeni `find_sources` ise aynı kategorileri açık Türkçe `tr-sub`, `tr-dub` sonucuna dönüştürür.
+- Legacy `get_sources(ctx, path)` eski seçilebilir kaynak listesidir; `sub`, `dub`, `local`, `unknown` gibi eski kategoriler SDK3 ile uyumludur. Yeni `find_sources` yalnız doğrulanmış Türkçe kaynakları `tr-sub`, `tr-dub` olarak sınıflandırmalıdır; AniArşiv v7 için yukarıdaki dil kısıtı geçerlidir.
 - Eski poster başlıkları isteğe bağlı `poster_headers`: Referer (HTTPS, sorgu/fragment yok), User-Agent, Accept, Accept-Language.
 - SDK4 katalog-only sağlayıcılar eski SDK3 APK'larında geriye uyumlu değildir. Eski APK desteği gerekiyorsa gerçek eski fonksiyonları tutun veya Beta kanalında test edin. Eski yapının boş sahte fonksiyonlarını sırf uyum için yazmayın.
 - SDK4 TMDB ekranı eski plugin katalog fonksiyonlarından veri beklemez. Eski fonksiyonları korumak yeni ekranda eski katalog görünmesi anlamına gelmez.
@@ -404,5 +449,5 @@ DiziBox mevcut kullanıcıların SDK 3 akışını bozmasın diye eski fonksiyon
 
 Bu README'yi, güncellenecek mevcut plugin Python dosyasını, varsa extractor kodunu ve erişim hakkınız bulunan gerçek HTML/API fixture örneklerini birlikte verin:
 
-> ZeroIPTV SDK 4 sözleşmesine göre mevcut eklentiyi güncelle. TMDB katalog, poster ve sezon/bölüm listesini Android yönetiyor; yalnız find_sources(ctx, item) ve gerekirse resolve_source(ctx, source) ekle. TMDB ID'yi siteye zorla gönderme. Orijinal/yerel başlık, yıl, sezon ve bölüm ile gerçek içerik eşleştir; yanlış eşleşmede kaynak üretme. Siteye özgü doğrudan film/bölüm yolu varsa kullanılabilir. Tüm katalog ve sezonu tarama. preferred_language tr-sub/tr-dub seçimini uygula, diğer veya bilinmeyen dilleri döndürme. Kaynak key'leri sabit ve alternatifler arasında benzersiz olsun. Yalnız seçilen adayı çöz; var olan extractor'ı kullan. Sonuçta url, mimeType, headers, manifestHeaders, subtitles alanlarını döndür. Açıkça bulunan Türkçe VTT/SRT track'lerinin gerçek adreslerini, tr dil kodunu ve MIME türünü ver. Android başka yerde altyazı aramayacak. Ağ için ctx.get/ctx.post/ctx.request kullan; yeni bağımlılık ekleme. Eski SDK3 uyumu istenmişse gerçek eski fonksiyonları koru. Mevcut ID'yi değiştirme, VERSION artır. Yeni site yolları/API veya extractor yöntemleri uydurma. Çevrimdışı fixture testlerini yaz. İlgisiz eklentilere/Android koduna dokunma. build.py ile paket ve dört indeksi üret.
+> ZeroIPTV SDK 4 sözleşmesine göre mevcut eklentiyi güncelle. TMDB katalog, poster ve sezon/bölüm listesini Android yönetiyor; yalnız find_sources(ctx, item) ve gerekirse resolve_source(ctx, source) ekle. TMDB ID'yi siteye zorla gönderme. Orijinal/yerel başlık, yıl, sezon ve bölüm ile gerçek içerik eşleştir; yanlış eşleşmede kaynak üretme. Siteye özgü doğrudan film/bölüm yolu varsa MOVIE_PATTERNS veya EPISODE_PATTERNS tanımla; Android title_candidates, slug_candidates ve candidate_paths alanlarını kullan, eski host için yerel fallback koru. Sezon içermeyen API tabanlı sağlayıcılarda şablonu zorlamadan kimliği doğrula. Tüm katalog ve sezonu tarama. preferred_language tr-sub/tr-dub seçimini uygula, diğer veya bilinmeyen dilleri döndürme. Kaynak key'leri sabit ve alternatifler arasında benzersiz olsun. Yalnız seçilen adayı çöz; var olan extractor'ı kullan. Sonuçta url, mimeType, headers, manifestHeaders, subtitles alanlarını döndür. Açıkça bulunan Türkçe VTT/SRT track'lerinin gerçek adreslerini, tr dil kodunu ve MIME türünü ver. Android başka yerde altyazı aramayacak. Ağ için ctx.get/ctx.post/ctx.request kullan; yeni bağımlılık ekleme. Eski SDK3 uyumu istenmişse gerçek eski fonksiyonları koru. Mevcut ID'yi değiştirme, VERSION artır. Yeni site yolları/API veya extractor yöntemleri uydurma. Çevrimdışı fixture testlerini yaz. İlgisiz eklentilere/Android koduna dokunma. build.py ile paket ve dört indeksi üret.
 
