@@ -1,17 +1,20 @@
-"""JetFilmizle — ZeroIPTV SDK 3. Authorized sources: subtitled, dubbed and domestic groups."""
+"""JetFilmizle — ZeroIPTV SDK 4 (SDK 3 compatible). Authorized sources: subtitled, dubbed and domestic groups."""
 import json
+import unicodedata
 import re
 from urllib.parse import quote, urlencode, urljoin, urlsplit
 from bs4 import BeautifulSoup
 
 ID = "jetfilmizle"
 NAME = "JetFilmizle"
-VERSION = 9
+VERSION = 10
 TYPE = "movie"
 BASE_URL = "https://jetfilmizle.uk"
 PREVIOUS_HOSTS = ("jetfilmizle.eu", "jetfilmizle.app", "jetfilmizle.tv", "jetfilmizle.com", "jetfilmizle.now")
 ENABLED = True
 CHANNEL = "stable"
+
+MOVIE_PATTERNS = ("/film/{slug}/", "/film/{slug}-{year}/")
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
       "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36")
@@ -424,3 +427,90 @@ def resolve_source(ctx,source):
     elif u.path.lower().endswith(('.mp4','.m3u8','.mpd','.mkv','.webm')): ident='direct'
     else: raise ValueError('JetFilmizle: bu kaynak henüz desteklenmiyor')
     return ctx.extract(ident,dict(source,url=url))
+
+
+def _catalogue_slug(value):
+    if not isinstance(value, str):
+        return ""
+    value = unicodedata.normalize("NFKD", value.casefold().replace("ı", "i"))
+    value = "".join(c for c in value if not unicodedata.combining(c))
+    value = value.translate(str.maketrans({"ł":"l", "ø":"o", "æ":"ae", "œ":"oe", "đ":"d"}))
+    if any(c.isalpha() and not c.isascii() for c in value):
+        return ""
+    return re.sub(r"[^a-z0-9]+", "-", value.replace("'", "").replace("’", "").replace("‘", "")).strip("-")[:180].strip("-")
+
+
+def find_sources(ctx, item):
+    """SDK4 film lookup; verify title and year before listing sources."""
+    if not isinstance(item, dict) or item.get("media_type") != "movie":
+        return []
+    preferred = item.get("preferred_language")
+    if preferred not in (None, "tr-sub", "tr-dub"):
+        raise ValueError("JetFilmizle: geçersiz SDK4 yayın dili")
+    year = item.get("year")
+    year = year if type(year) is int and 1000 <= year <= 9999 else None
+    raw = [item.get(k) for k in ("original_title", "title", "english_title", "turkish_title", "tmdb_original_title")]
+    if isinstance(item.get("title_candidates"), (list, tuple)):
+        raw.extend(item["title_candidates"][:32])
+    titles = list(dict.fromkeys(t for v in raw if (t := _catalogue_slug(v))))
+    if not titles:
+        return []
+    slugs = list(titles)
+    if isinstance(item.get("slug_candidates"), (list, tuple)):
+        slugs.extend(t for v in item["slug_candidates"][:32] if (t := _catalogue_slug(v)))
+    slugs = list(dict.fromkeys(slugs))[:32]
+    local = [pattern.format(slug=t, year=year) for pattern in MOVIE_PATTERNS
+             if year or "{year}" not in pattern for t in slugs]
+    allowed = set(local)
+    supplied = item.get("candidate_paths")
+    paths = [p for p in supplied[:192] if isinstance(p, str) and p in allowed] if isinstance(supplied, (list, tuple)) else []
+    paths = list(dict.fromkeys(paths + local))
+    errors = []
+    for path in paths:
+        url = _film_url(path)
+        try:
+            r = ctx.get(url, headers={"User-Agent": UA, "Accept": "text/html", "Referer": BASE_URL + "/"}, operation="sources", raise_for_status=False)
+            if r.status_code in (404, 410):
+                continue
+            if r.status_code in (401, 403, 429):
+                raise PermissionError(f"JetFilmizle: HTTP {r.status_code}")
+            if r.status_code != 200:
+                raise ValueError(f"JetFilmizle: HTTP {r.status_code}")
+        except PermissionError:
+            raise
+        except Exception as exc:
+            errors.append(exc)
+            continue
+        actual = _path(r.url)
+        if actual not in allowed:
+            continue
+        doc = BeautifulSoup(r.body, "html.parser")
+        canonical = doc.select_one('link[rel="canonical"][href]')
+        if canonical and _path(urljoin(r.url, canonical["href"])) != actual:
+            continue
+        h = doc.select_one("h1")
+        title = " ".join(str(t).strip() for t in h.find_all(string=True, recursive=False) if str(t).strip()) if h else ""
+        if not title:
+            continue
+        normalized = _catalogue_slug(title)
+        if normalized not in titles and not (year and normalized in {f"{t}-{year}" for t in titles}):
+            continue
+        # Only explicit film-level year metadata is evidence, not description text.
+        years = [_year(n.get("content") or n.get_text(" ", strip=True)) for n in doc.select('meta[itemprop="datePublished"], meta[property="video:release_date"], h1 .fc-year, h1 [itemprop="datePublished"]')]
+        if year and any(y is not None and y != year for y in years):
+            continue
+        fid = doc.select_one('input[name="film_id"]')
+        film_id = str(fid.get("value", "")).strip() if fid else ""
+        if not film_id:
+            continue
+        rows = []
+        for typ, index, lang, name in _source_buttons(doc):
+            language = {"sub": "tr-sub", "dub": "tr-dub", "local": "tr-dub"}[lang]
+            if preferred and preferred != language:
+                continue
+            rows.append(dict(name=name, extractor="jetplayer", url=BASE_URL+"/jetplayer", referer=r.url,
+                             language=language, key="jet:"+typ+":"+index, film_id=film_id, index=index, player_type=typ))
+        return rows[:MAX_SOURCES]
+    if errors:
+        raise ValueError("JetFilmizle film araması tamamlanamadı") from errors[0]
+    return []

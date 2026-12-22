@@ -437,5 +437,38 @@ class DiziYouSdk4Tests(unittest.TestCase):
         self.assertEqual(self.p.find_sources(ctx, self.item(candidate_paths=[path])), [])
 
 
+class JetFilmSdk4Tests(unittest.TestCase):
+    def setUp(self):
+        from plugins import jetfilmizle
+        self.p = jetfilmizle
+        self.path = "/film/sample/"
+        self.url = self.p.BASE_URL + self.path
+        self.item = dict(media_type="movie", tmdb_id=1, title="Sample", year=None)
+        self.html = '<h1>Sample</h1><input name="film_id" value="123"><div class="player-sources-group" data-player-group="dublaj"><button class="player-source-btn" data-source-index="0">Fixture</button></div>'
+
+    def test_sdk4_language_and_candidate(self):
+        ctx = Sdk4Context({self.url: self.html})
+        rows = self.p.find_sources(ctx, dict(self.item, candidate_paths=[self.path], preferred_language="tr-dub"))
+        self.assertEqual([r["language"] for r in rows], ["tr-dub"])
+        self.assertEqual(len(ctx.calls), 1)
+
+    def test_sdk4_empty_candidates_fallback(self):
+        ctx = Sdk4Context({self.url: self.html})
+        self.assertEqual(len(self.p.find_sources(ctx, dict(self.item, candidate_paths=[]))), 1)
+
+    def test_sdk4_wrong_title(self):
+        ctx = Sdk4Context({self.url: self.html.replace("<h1>Sample", "<h1>Other")})
+        self.assertEqual(self.p.find_sources(ctx, self.item), [])
+
+    def test_sdk4_wrong_year(self):
+        ctx = Sdk4Context({self.url: '<meta itemprop="datePublished" content="2020">'+self.html,
+                           self.p.BASE_URL+"/film/sample-2025/": {"status":404}})
+        self.assertEqual(self.p.find_sources(ctx, dict(self.item, year=2025)), [])
+
+    def test_sdk4_wrong_language(self):
+        ctx = Sdk4Context({self.url: self.html})
+        self.assertEqual(self.p.find_sources(ctx, dict(self.item, preferred_language="tr-sub")), [])
+
+
 if __name__ == '__main__':
     unittest.main()
