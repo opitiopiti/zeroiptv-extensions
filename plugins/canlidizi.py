@@ -10,7 +10,7 @@ TYPE = "series"
 BASE_URL = "https://www.canlidizi14.org"
 PREVIOUS_HOSTS = ()
 ENABLED = True
-CHANNEL = "beta"
+CHANNEL = "stable"
 
 EPISODE_PATTERNS = (
     "/{slug}-{episode}-bolum-izle-full.html",
