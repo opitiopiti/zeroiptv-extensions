@@ -29,6 +29,66 @@ class ExtractorTests(unittest.TestCase):
         self.assertEqual(len(ctx.calls),1); self.assertEqual(ctx.resolvers,[])
         self.assertEqual(dizibox.resolve_source(ctx,rows[0])['url'],MANIFEST)
         self.assertEqual(ctx.resolvers,['dbx']); self.assertNotIn(other,[c[0] for c in ctx.calls])
+    def test_sdk4_discover_then_resolve_only_selected(self):
+        from plugins import dizibox
+        url = BASE + EP
+        other = "https://vidmoly.net/embed-fixture.html"
+        html = (f'<link rel="canonical" href="{url}"><h1>Sample 1. Sezon 5. Bölüm</h1>'
+                f'<div id="video-area"><iframe data-language="altyazı" src="{KING}"></iframe>'
+                f'<iframe data-language="dublaj" src="{other}"></iframe></div>')
+        ctx = Context({url:html, KING_REQUEST:f'<div id="Player"><iframe src="{EMBED}"></iframe></div>',
+                       MANIFEST:"#EXTM3U\n"})
+        rows = dizibox.find_sources(ctx, dict(tmdb_id=1,media_type="tv",title="Sample",
+                                         original_title="Sample",season=1,episode=5))
+        self.assertEqual({r["language"] for r in rows},{"tr-sub","tr-dub"})
+        self.assertEqual(ctx.resolvers,[])
+        self.assertEqual(len(ctx.calls),1)
+        selected = next(r for r in rows if r["extractor"] == "dbx")
+        self.assertEqual(dizibox.resolve_source(ctx,selected)["url"], MANIFEST)
+        self.assertEqual(ctx.resolvers,["dbx"])
+        self.assertNotIn(other,[u for u,_ in ctx.calls])
+
+    def test_sdk4_alternate_wrong_episode_rejected_before_extraction(self):
+        from plugins import dizibox
+        wrong = BASE + "/sample-1-sezon-6-bolum-izle/2/"
+        ctx=Context({})
+        source=dict(url=wrong, referer=BASE+EP, extractor="dbx", episode_page=True,
+                    sdk4_episode_root=EP, key="dbx:tr-sub:2", language="tr-sub")
+        with self.assertRaises(ValueError):
+            dizibox.resolve_source(ctx,source)
+        self.assertEqual(ctx.calls,[])
+        self.assertEqual(ctx.resolvers,[])
+
+    def test_sdk4_alternate_opposite_language_rejected(self):
+        from plugins import dizibox
+        alt = BASE + EP + "2/"
+        ctx = Context({alt: f'<div id="video-area"><iframe data-language="tr-dub" src="{KING}"></iframe></div>'})
+        source = dict(url=alt, referer=BASE+EP, extractor="dbx", episode_page=True,
+                      sdk4_episode_root=EP, key="dbx:tr-sub:2", language="tr-sub")
+        with self.assertRaises(ValueError):
+            dizibox.resolve_source(ctx, source)
+        self.assertEqual(ctx.resolvers, [])
+
+    def test_sdk4_wrapper_explicit_subtitles_vtt_srt(self):
+        from plugins import dizibox
+        url = BASE + EP
+        page = (f'<h1>Sample 1. Sezon 5. Bölüm</h1><div id="video-area"><iframe data-language="tr-sub" src="{KING}"></iframe></div>')
+        wrapper = (f'<div id="Player"><iframe src="{EMBED}"></iframe><video>'
+                   '<track src="/test/tr.vtt" srclang="tr" kind="subtitles" label="Türkçe">'
+                   '<track src="https://example.com/test/tr.srt" srclang="tur" label="Türkçe">'
+                   '<track src="/test/en.vtt" srclang="en" label="English">'
+                   '<track src="/test/unknown.vtt"><track src="/test/chapters.vtt" srclang="tr" kind="chapters">'
+                   '</video></div>')
+        ctx = Context({url: page, KING_REQUEST: wrapper, MANIFEST: "#EXTM3U\n"})
+        rows = dizibox.find_sources(ctx, dict(tmdb_id=1, media_type="tv", title="Sample",
+            original_title="Sample", season=1, episode=5, preferred_language="tr-sub"))
+        result = dizibox.resolve_source(ctx, rows[0])
+        self.assertEqual(result["subtitles"], [
+            dict(url=BASE+"/test/tr.vtt", language="tr", label="Türkçe", mimeType="text/vtt"),
+            dict(url="https://example.com/test/tr.srt", language="tr", label="Türkçe", mimeType="application/x-subrip")])
+        self.assertEqual(ctx.resolvers, ["dbx"])
+        self.assertEqual(len(ctx.calls), 3)  # does not download subtitle files in Python
+
     def test_dizibox_source_pages_and_moly_wrapper(self):
         import base64
         from plugins import dizibox

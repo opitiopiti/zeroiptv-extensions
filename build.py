@@ -1,4 +1,4 @@
-"""Tek dosyalık Python eklentilerinden ZIP + TSV üretir (SDK 3)."""
+"""Tek dosyalık Python eklentilerinden ZIP + TSV üretir (SDK 3/4)."""
 from pathlib import Path
 from urllib.parse import urlsplit
 import ast
@@ -41,7 +41,7 @@ def inspect_source(file):
     require(u.scheme == 'https' and u.hostname and not u.username and not u.password and not u.path and not u.query and not u.fragment and u.port is None, f"{file.name}: BASE_URL yalnız HTTPS origin olmalı")
     require(isinstance(cfg['PREVIOUS_HOSTS'], (list,tuple)) and all(isinstance(h,str) and re.fullmatch(r'[a-zA-Z0-9.-]+',h) for h in cfg['PREVIOUS_HOSTS']), f"{file.name}: PREVIOUS_HOSTS hatalı")
     funcs = {}
-    known = set(SECTION_FUNCTIONS.values()) | set(REQUIRED)
+    known = set(SECTION_FUNCTIONS.values()) | set(REQUIRED) | {"find_sources", "resolve_source"}
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in known:
             require(isinstance(node, ast.FunctionDef) and node.name not in funcs, f"{file.name}: {node.name} tek bir normal def olmalı")
@@ -50,8 +50,14 @@ def inspect_source(file):
             require(len(a.posonlyargs)+len(a.args)==expected and not a.vararg and not a.kwarg and not a.kwonlyargs, f"{file.name}: {node.name} iki parametre almalı")
             funcs[node.name] = node
     sections = [section for section, fn in SECTION_FUNCTIONS.items() if fn in funcs]
-    require(sections, f"{file.name}: en az bir içerik fonksiyonu gerekli")
-    require(set(REQUIRED) <= funcs.keys(), f"{file.name}: zorunlu fonksiyon eksik: {set(REQUIRED)-funcs.keys()}")
+    if "find_sources" in funcs and not sections:
+        # SDK4 catalogue-only provider. The existing TSV sections field now
+        # advertises supported media types, not mandatory feed functions.
+        sections = {"series": ["diziler", "animeler"], "movie": ["filmler"],
+                    "mixed": ["diziler", "filmler", "animeler"]}[cfg["TYPE"]]
+    else:
+        require(sections, f"{file.name}: en az bir içerik fonksiyonu gerekli")
+        require(set(REQUIRED) <= funcs.keys(), f"{file.name}: zorunlu fonksiyon eksik: {set(REQUIRED)-funcs.keys()}")
     return cfg, sections
 
 def build():

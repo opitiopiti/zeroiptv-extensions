@@ -1,17 +1,18 @@
-"""ZeroIPTV — DiziBox (SDK 3). Tek dosyalık eklenti."""
+"""ZeroIPTV — DiziBox (SDK 4; SDK 3 uyumlu). Tek dosyalık eklenti."""
 
 from urllib.parse import urljoin, urlsplit, urlunsplit, quote_plus, unquote_to_bytes, parse_qsl, urlencode
 import base64
 from concurrent.futures import ThreadPoolExecutor
 from bs4 import BeautifulSoup
 import re
+import unicodedata
 
 # ================================================================
 # AYARLAR
 # ================================================================
 ID = "dizibox"
 NAME = "DiziBox"
-VERSION = 14
+VERSION = 15
 TYPE = "series"
 BASE_URL = "https://www.dizibox.live"
 PREVIOUS_HOSTS = ("dizibox.live", "www.dizibox.live")
@@ -275,14 +276,33 @@ def identify(url):
 
 def language_of(value):
     value = str(value or '').casefold()
-    if 'dublaj' in value or value == 'dub': return 'dub'
-    if 'altyaz' in value or value == 'sub': return 'sub'
+    if 'dublaj' in value or re.search(r'\b(?:tr-)?dub\b', value): return 'dub'
+    if 'altyaz' in value or re.search(r'\b(?:tr-)?sub\b', value): return 'sub'
     return 'unknown'
 
 
-def episode_language(doc):
+def sdk4_language(value):
+    # DiziBox's own Turkish subtitle/dub badges are site-specific evidence.
+    # Explicitly foreign-language labels must not inherit the episode's flag.
+    raw = str(value or "").strip().casefold()
+    if re.search(r"(?:^|[^a-z])(?:[a-z]{2,3})[-_](?:sub|dub)(?:$|[^a-z])", raw):
+        if any(code not in ("tr", "tur") for code in re.findall(r"(?:^|[^a-z])([a-z]{2,3})[-_](?:sub|dub)(?:$|[^a-z])", raw)):
+            return "other"
+    if raw.replace("_", "-") in ("tr-sub", "tur-sub"):
+        return "sub"
+    if raw.replace("_", "-") in ("tr-dub", "tur-dub"):
+        return "dub"
+    normalized = catalogue_slug(raw)
+    if normalized in ("en", "eng", "de", "deu", "fr", "fra", "es", "spa", "ja", "jpn") or re.search(
+            r"\b(?:english|ingilizce|german|almanca|french|fransizca|spanish|ispanyolca|japanese|japonca)\b", normalized.replace("-", " ")):
+        return "other"
+    return language_of(raw)
+
+
+def episode_language(doc, sdk4=False):
     flag = doc.select_one('.content-wrapper .title img.subtitle-flag, h1 img.subtitle-flag, h1 img.language-flag')
-    return language_of(flag.get('src') if flag else '')
+    classify = sdk4_language if sdk4 else language_of
+    return classify(flag.get('src') if flag else '')
 
 
 def iframe_urls(doc, base):
@@ -299,37 +319,268 @@ def source_row(ident, url, referer, lang, page=False):
 
 
 def get_sources(ctx, path):
+    """SDK 3 uyumlu eski giriş: aynı kaynak ayrıştırıcıyı kullanır."""
     episode = ctx.get(site_url(path), referer=site_url('/'), operation='sources')
-    doc = BeautifulSoup(episode.body, 'html.parser')
-    language = episode_language(doc)
-    frames = list(iframe_urls(doc, episode.url))
+    return sources_from_document(BeautifulSoup(episode.body, 'html.parser'), episode.url)
+
+
+def sources_from_document(doc, base, sdk4=False):
+    """Sadece kaynak seçeneklerini okur; hiçbir extractor veya alternatif oynatıcı açmaz."""
+    language = episode_language(doc, sdk4)
+    classify = sdk4_language if sdk4 else language_of
+    frames = list(iframe_urls(doc, base))
     rows = []
     # DiziBox uses one iframe per source page. Read the option list without
     # opening any alternate page or player. Current option has no value.
     for option in doc.select('select.woca-linkpages-dd option'):
-        label = text(option).casefold()
+        raw_label = text(option).casefold()
+        label = re.sub(r"\s*[(–—-]?\s*(?:türkçe\s+)?(?:dublaj|altyazılı|altyazı|dub|sub)\s*\)?\s*$", "", raw_label).strip()
         ident = {'dbx pro':'dbx', 'dbx':'dbx', 'moly+':'vidmoly', 'moly':'vidmoly', 'vidmoly':'vidmoly', 'streamwish':'streamwish', 'odnok':'okru', 'ok.ru':'okru'}.get(label)
         if not ident: continue
-        lang = language
+        explicit = classify(option.get('data-language') or option.get('data-lang'))
+        if explicit == 'unknown': explicit = classify(raw_label)
+        lang = explicit if explicit != 'unknown' else language
         raw = option.get('value')
         if raw:
-            alt = path_of(raw, episode.url)
+            alt = path_of(raw, base)
             if not alt: continue
-            rows.append(source_row(ident, site_url(alt), episode.url, lang, page=True))
+            rows.append(source_row(ident, site_url(alt), base, lang, page=True))
         elif option.has_attr('selected') or 'woca-current-page' in option.get('class', []):
             for node, url in frames:
                 if identify(url) == ident:
-                    explicit = language_of(node.get('data-language') or node.get('data-lang'))
-                    rows.append(source_row(ident, url, episode.url, explicit if explicit != 'unknown' else lang))
+                    explicit = classify(node.get('data-language') or node.get('data-lang'))
+                    rows.append(source_row(ident, url, base, explicit if explicit != 'unknown' else lang))
                     break
     # Also support actual iframe alternatives on a single page (SDK v30 fixtures).
     for node, url in frames:
         ident = identify(url)
         if not ident: continue
-        explicit = language_of(node.get('data-language') or node.get('data-lang'))
-        row = source_row(ident, url, episode.url, explicit if explicit != 'unknown' else language)
-        if not any(r['key'] == row['key'] for r in rows): rows.append(row)
+        explicit = classify(node.get('data-language') or node.get('data-lang'))
+        row = source_row(ident, url, base, explicit if explicit != 'unknown' else language)
+        if not any(r['url'] == url or (not sdk4 and r['key'] == row['key']) for r in rows): rows.append(row)
+    if sdk4 and len(frames) == 1:
+        for row in rows:
+            if not row.get("episode_page") and row["url"] == frames[0][1]:
+                row["sdk4_subtitles"] = page_subtitles(doc, base)
     return list({(r['key'],r['url']):r for r in rows}.values())
+
+
+
+# ================================================================
+# SDK 4 — TMDB kimliği yalnız uygulama kataloğunda kullanılmaktadır.
+# ================================================================
+def catalogue_slug(value):
+    """WordPress tarzı, sınırlı ve deterministik başlık normalizasyonu."""
+    if not isinstance(value, str):
+        return ""
+    value = unicodedata.normalize("NFKD", value.casefold().replace("ı", "i"))
+    value = "".join(c for c in value if not unicodedata.combining(c))
+    value = value.translate(str.maketrans({"ł": "l", "ø": "o", "æ": "ae", "œ": "oe", "đ": "d"}))
+    if any(c.isalpha() and not c.isascii() for c in value):
+        return ""  # Do not guess a partial slug from an unsupported alphabet.
+    value = value.replace("'", "").replace("’", "").replace("‘", "")
+    return re.sub(r"[^a-z0-9]+", "-", value).strip("-")[:180].strip("-")
+
+
+def catalogue_candidates(item):
+    """Genel site araması veya katalog indirmesi yapmaz."""
+    if not isinstance(item, dict) or item.get("media_type") != "tv":
+        return [], [], None
+    season, episode = item.get("season"), item.get("episode")
+    if type(season) is not int or type(episode) is not int or season < 0 or episode < 1:
+        return [], [], None
+    year = item.get("year")
+    year = year if type(year) is int and 1000 <= year <= 9999 else None
+    titles = list(dict.fromkeys(slug for slug in
+        (catalogue_slug(item.get("original_title")), catalogue_slug(item.get("title"))) if slug))
+    slugs = list(titles)
+    if year:
+        slugs += [f"{slug}-{year}" for slug in titles if not slug.endswith(f"-{year}")]
+    paths = [f"/{slug}-{season}-sezon-{episode}-bolum-izle/" for slug in dict.fromkeys(slugs)]
+    return paths, titles, year
+
+
+def episode_root(raw, base=BASE_URL):
+    """Aynı bölümün /2/, /3/ kaynak sayfaları dahil, tam bölüm kimliği."""
+    relative = path_of(raw, base)
+    if not relative:
+        return ""
+    path = urlsplit(relative).path
+    m = re.fullmatch(r"(/[a-z0-9-]+-\d+-sezon-\d+-bolum-izle)(?:/\d+)?/?", path, re.I)
+    return m.group(1).lower() + "/" if m else ""
+
+
+def _title_matches(value, titles, year):
+    slug = catalogue_slug(value)
+    return slug in titles or bool(year and any(slug == f"{title}-{year}" for title in titles))
+
+
+def _page_matches(doc, url, expected_roots, titles, year, season, episode):
+    """Soft-404, farklı bölüm redirect'i ve açıkça yanlış başlık/yılı reddet."""
+    root = episode_root(url)
+    if root not in expected_roots:
+        return False
+    identity_evidence = False
+    canonical = doc.select_one('link[rel="canonical"][href]')
+    if canonical:
+        if episode_root(canonical.get("href"), url) != root:
+            return False
+    og = doc.select_one('meta[property="og:url"][content]')
+    if og:
+        og_root = episode_root(og.get("content"), url)
+        if og_root and og_root != root:
+            return False
+
+    anchors = doc.select("div.tv-overview h1 a, h1 a[href*='/diziler/'], .content-wrapper .title a[href*='/diziler/']")
+    for anchor in anchors:
+        label = text(anchor)
+        if label:
+            if not _title_matches(label, titles, year):
+                return False
+            identity_evidence = True
+
+    # Only headings that actually state the season and episode are evidence.
+    # Other generic page or player titles are not interpreted as programme titles.
+    heading_pattern = re.compile(r"^\s*(.+?)\s+(\d+)\s*\.?\s*sezon\s+(\d+)\s*\.?\s*b[öo]l[üu]m\b", re.I)
+    headings = [text(doc.title)] + [text(node) for node in doc.select("h1, .content-wrapper .title")[:4]]
+    og_title = doc.select_one('meta[property="og:title"][content]')
+    if og_title:
+        headings.append(og_title.get("content", ""))
+    for heading in headings:
+        m = heading_pattern.search(heading)
+        if m:
+            if (int(m.group(2)), int(m.group(3))) != (season, episode) or not _title_matches(m.group(1), titles, year):
+                return False
+            identity_evidence = True
+
+    # Only series-level date metadata counts; episode publication dates would
+    # give the wrong year for long-running programmes.
+    if year:
+        years = []
+        for node in doc.select("[data-series-year], meta[name='series_year']"):
+            value = node.get("data-series-year") or node.get("content", "")
+            if re.fullmatch(r"\d{4}", str(value).strip()):
+                years.append(int(value))
+        for icon in doc.select("div.tv-overview .custom-field .icon-globe"):
+            match = re.search(r"\b(?:19|20|21)\d{2}\b", text(icon.parent))
+            if match:
+                years.append(int(match.group()))
+        if any(actual != year for actual in years):
+            return False
+    return identity_evidence
+
+
+def find_sources(ctx, item):
+    """SDK 4: yalnız seçili bölüm, doğrulanmış aday yol ve kaynak seçenekleri.
+
+    TMDB ID siteye gönderilmez. İlk aşamada sadece bölüm sayfası okunur;
+    extractor ve alternatif sayfalar Android tarafından seçilen adaya bırakılır.
+    """
+    candidates, titles, year = catalogue_candidates(item)
+    if not candidates:
+        return []
+    preferred = item.get("preferred_language")
+    if preferred is not None and preferred not in ("tr-sub", "tr-dub"):
+        raise ValueError("SDK4: geçersiz yayın dili")
+    expected_roots = set(candidates)
+    errors = []
+    for path in candidates:
+        try:
+            response = ctx.get(site_url(path), referer=site_url("/"), operation="sources", raise_for_status=False)
+            status = response.status_code
+            if status in (404, 410):
+                continue
+            if status != 200:
+                raise ValueError(f"DiziBox bölüm HTTP {status}")
+        except Exception as exc:
+            errors.append(exc)
+            continue
+        doc = BeautifulSoup(response.body, "html.parser")
+        if not _page_matches(doc, response.url, expected_roots, titles, year, item["season"], item["episode"]):
+            continue
+        root = episode_root(response.url)
+        rows = []
+        for row in sources_from_document(doc, response.url, sdk4=True):
+            if row.get("episode_page") and episode_root(row["url"]) != root:
+                continue
+            row = dict(row)
+            language = {"dub": "tr-dub", "sub": "tr-sub"}.get(row["language"], "unknown")
+            if language == "unknown" or (preferred is not None and language != preferred):
+                continue
+            row["language"] = language
+            # The app already knows which language was selected.
+            row["name"] = row["name"].split(" (", 1)[0]
+            row["key"] = row["extractor"] + ":" + language
+            if row.get("episode_page"):
+                # Stable variant identifier for two options with the same extractor/language.
+                suffix = urlsplit(row["url"]).path.rstrip("/").removeprefix(root.rstrip("/"))
+                if suffix:
+                    row["key"] += ":" + suffix.strip("/")
+            row["sdk4_episode_root"] = root
+            # Multiple explicit inline sources of the same extractor and language
+            # need independent keys even when only one option is normally present.
+            base_key = row["key"]
+            variant = 2
+            while any(r["key"] == row["key"] for r in rows):
+                row["key"] = f"{base_key}:inline-{variant}"
+                variant += 1
+            rows.append(row)
+        # This is the exact matched episode. A missing language is a clean
+        # empty result, not a reason to scan the rest of the site's catalogue.
+        return rows[:100]
+    if errors:
+        raise ValueError("DiziBox bölüm araması tamamlanamadı") from errors[0]
+    return []
+
+
+def is_turkish_subtitle(language, label=""):
+    code = str(language or "").strip().casefold().replace("_", "-")
+    if code and code not in ("und", "unknown"):
+        if code.split("-", 1)[0] not in ("tr", "tur") and code not in ("turkish", "türkçe", "turkce"):
+            return False
+        return True
+    return catalogue_slug(label) in ("turkce", "turkish", "tr", "tur", "turkce-altyazi", "turkish-subtitles")
+
+
+def subtitle_record(raw, base, language, label, mime=None):
+    if not is_turkish_subtitle(language, label):
+        return None
+    url = absolute(str(raw or ""), base)
+    if not url:
+        return None
+    path = urlsplit(url).path.lower()
+    mime = mime if mime in ("text/vtt", "application/x-subrip") else (
+        "text/vtt" if path.endswith(".vtt") else "application/x-subrip" if path.endswith(".srt") else None)
+    if mime is None:
+        return None
+    return dict(url=url, language="tr", label=str(label or "Türkçe"), mimeType=mime)
+
+
+def page_subtitles(doc, base):
+    rows = []
+    for node in doc.select("#video-area video track[src], #Player video track[src]"):
+        if node.get("kind", "subtitles").lower() not in ("subtitles", "captions"):
+            continue
+        row = subtitle_record(node.get("src"), base, node.get("srclang"), node.get("label"), node.get("type"))
+        if row:
+            rows.append(row)
+    return rows
+
+
+def sdk4_media_subtitles(result, tracks):
+    # Use only the selected player's documented subtitle tracks, including
+    # those explicitly returned by its extractor. Empty is valid for muxed
+    # or hardcoded subtitles; no guessed VTT/SRT URL is ever emitted.
+    if not isinstance(result, dict) or not result.get("url"):
+        raise ValueError("SDK4: medya sonucu bulunamadı")
+    subtitles = {}
+    for track in [*(result.get("subtitles") or []), *tracks]:
+        if not isinstance(track, dict):
+            continue
+        row = subtitle_record(track.get("url"), result["url"], track.get("language"), track.get("label"), track.get("mimeType"))
+        if row:
+            subtitles.setdefault(row["url"], row)
+    return dict(result, subtitles=list(subtitles.values())[:50])
 
 
 def moly_embed(body, base):
@@ -353,11 +604,31 @@ def resolve_source(ctx, source):
     url = source['url']
     referer = source['referer']
     ident = source['extractor']
+    sdk4 = bool(source.get("sdk4_episode_root"))
+    tracks = list(source.get("sdk4_subtitles") or []) if sdk4 else []
     if source.get('episode_page'):
         if not path_of(url, BASE_URL): raise ValueError('Geçersiz bölüm adresi')
+        expected = source.get('sdk4_episode_root')
+        if expected and episode_root(url) != expected:
+            raise ValueError('Kaynak farklı bölüme ait')
         episode = ctx.get(url, referer=referer, operation='extractor')
+        if expected and episode_root(episode.url) != expected:
+            raise ValueError('Kaynak farklı bölüme yönlendirildi')
         doc = BeautifulSoup(episode.body, 'html.parser')
-        url = next((u for _, u in iframe_urls(doc, episode.url) if identify(u) == ident), '')
+        frames = [(node, u) for node, u in iframe_urls(doc, episode.url) if identify(u) == ident]
+        if expected:
+            wanted = language_of(source.get("language"))
+            page_language = episode_language(doc, sdk4=True)
+            def matches(node):
+                marked = sdk4_language(node.get("data-language") or node.get("data-lang"))
+                actual = marked if marked != "unknown" else page_language
+                return actual == wanted or actual == "unknown"
+            frames = [(node, u) for node, u in frames if matches(node)]
+            if not frames:
+                raise ValueError("Seçilen kaynak dili veya oynatıcı uyuşmuyor")
+            if len(list(iframe_urls(doc, episode.url))) == 1:
+                tracks.extend(page_subtitles(doc, episode.url))
+        url = frames[0][1] if frames else ""
         if not url: raise ValueError('Seçilen kaynak bu bölümde bulunamadı')
         referer = episode.url
     if identify(url) != ident: raise ValueError('Kaynak türü eşleşmiyor')
@@ -365,7 +636,9 @@ def resolve_source(ctx, source):
     if path_of(url, BASE_URL) and u.path == '/player/king/king.php':
         url = url.replace('king.php?v=', 'king.php?wmode=opaque&v=', 1)
         player = ctx.get(url, referer=referer, operation='extractor')
-        iframe = BeautifulSoup(player.body, 'html.parser').select_one('div#Player iframe[src]')
+        doc = BeautifulSoup(player.body, "html.parser")
+        if sdk4: tracks.extend(page_subtitles(doc, player.url))
+        iframe = doc.select_one('div#Player iframe[src]')
         if not iframe: raise ValueError('DBX iframe bulunamadı')
         url = absolute(iframe.get('src'), player.url)
     elif path_of(url, BASE_URL) and u.path == '/player/moly/moly.php':
@@ -374,6 +647,7 @@ def resolve_source(ctx, source):
             params.insert(0, ('wmode', 'opaque'))
         wrapper = urlunsplit((u.scheme,u.netloc,u.path,urlencode(params),''))
         player = ctx.get(wrapper, referer=referer, operation='extractor')
+        if sdk4: tracks.extend(page_subtitles(BeautifulSoup(player.body, "html.parser"), player.url))
         url = moly_embed(player.body, player.url)
         referer = BASE_URL.rstrip('/') + '/'
     elif path_of(url, BASE_URL) and u.path == '/player/haydi.php':
@@ -382,9 +656,12 @@ def resolve_source(ctx, source):
             params.insert(0, ('wmode', 'opaque'))
         wrapper = urlunsplit((u.scheme,u.netloc,u.path,urlencode(params),'') )
         player = ctx.get(wrapper, referer=referer, operation='extractor')
-        frame = BeautifulSoup(player.body, 'html.parser').select_one('div#Player iframe[src]')
+        doc = BeautifulSoup(player.body, "html.parser")
+        if sdk4: tracks.extend(page_subtitles(doc, player.url))
+        frame = doc.select_one('div#Player iframe[src]')
         if not frame: raise ValueError('Odnok iframe bulunamadı')
         url = absolute(frame.get('src'), player.url)
         if identify(url) != 'okru': raise ValueError('Odnok iframe adresi geçersiz')
         referer = '' if frame.get('referrerpolicy','').lower() == 'no-referrer' else player.url
-    return ctx.extract(ident, dict(source, url=url, referer=referer))
+    result = ctx.extract(ident, dict(source, url=url, referer=referer))
+    return sdk4_media_subtitles(result, tracks) if sdk4 else result

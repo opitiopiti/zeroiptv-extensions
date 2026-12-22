@@ -1,297 +1,349 @@
-# ZeroIPTV V30 — Python SDK 3 Geliştirici Rehberi
+# ZeroIPTV — Python SDK 4 Geliştirici Rehberi
 
-Bu belge ZeroIPTV Android uygulaması için site eklentisi (plugin) ve bağımsız medya çözücüsü (extractor) geliştirme, test etme ve yayınlama sözleşmesidir. Kotlin, Chaquopy, Python 3.11 ve BeautifulSoup 4.13.4 kullanılır. Eklentiler gerçek Python modülleridir; sonuçlar Python `dict` ve `list` olarak döndürülür. Yalnız erişim ve dağıtım hakkınız bulunan kaynakları kullanın.
+Bu depo ZeroIPTV Android uygulamasının Python eklentilerini ve bağımsız medya çözücülerini (extractor) içerir. SDK 4 ile **katalog TMDB'ye, yayın bulma ve çözümleme Python eklentilerine aittir.** Android tarafında mevcut Xtream tarzı film/dizi/anime arayüzü ve Media3 oynatıcı kullanılır.
 
-## 1. Mimari ve depo düzeni
+Python 3.11 ve BeautifulSoup 4.13.4 hedeflenir. Yalnız erişim ve dağıtım hakkınız bulunan medya kaynaklarını kullanın.
 
-Plugin katalog, arama, detay, sezon/bölüm ve kaynak keşfinden sorumludur. Extractor yalnız seçilen kaynağı oynatılabilir medya sonucuna dönüştürür. Aynı extractor farklı pluginler tarafından kullanılabilir. Yeni extractor kimlikleri Android tarafında sabit bir listeye bağlı değildir.
+## 1. SDK 4 mimarisi
 
 ```text
-Plugin → get_home / get_series / get_movies / get_animes
-       → search / get_details
-       → get_sources(ctx, path)
-       → Kullanıcı kaynak seçer
-       → resolve_source(ctx, source) veya ctx.extract(...)
-       → Extractor.resolve(ctx, source)
-       → url + mimeType + headers + manifestHeaders + subtitles
-       → Android Media3 oynatıcı
+TMDB → film/dizi/anime kartı, arama, filtreler, detay, sezon, bölüm
+     → kullanıcı oynat/indir der
+     → Türkçe Altyazı / Türkçe Dublaj seçimi
+     → uygun, etkin sağlayıcılara find_sources(ctx, item)
+     → seçilen dilde ilk hazır aday + diğer alternatifler
+     → resolve_source(ctx, source) / ctx.extract(extractor, source)
+     → video URL + mimeType + headers + manifestHeaders + subtitles
+     → Android Media3 oynatma veya mevcut indirme kuyruğu
 ```
+
+- Eklentiler yeni TMDB kataloğu için poster, kategori, film/dizi listesi, sayfa numarası, sezon/bölüm listesi, puan veya açıklama üretmez. Bunlar TMDB'den gelir.
+- TMDB ID yalnız uygulamanın katalog/izleme/indirme kimliğidir. Site TMDB ID sunmuyorsa ID'yi URL'ye koymayın. Sitenin başlık, yıl, sezon ve bölüm eşlemesini Python'da yapın.
+- Eklenti, kullanıcının açtığı **tek film veya tek bölüm** için kaynak adayları döndürür. Bütün sezonları, bütün dizileri veya site kataloğunu taramayın. Dizi/Anime aynı TV bölüm sözleşmesini kullanır; anime filmi `media_type="movie"` olur.
+- Android kaynak keşfini uygun sağlayıcılarda paralel başlatır (HTTP motorunda sınırlı eşzamanlılık vardır). Seçilen dilde ilk aday hazır olduğunda çözümlemesi başlayabilir. Diğer sağlayıcılardan gelen alternatifler kullanılabilir kalır.
+- Oynatma başarısız olur veya sürekli/tekrarlayan donma oluşursa Android aynı dilde sıradaki adayı dener. Uygun olduğunda son izleme konumundan devam eder. Diğer dil **otomatik seçilmez**.
+- Gerçek medya isteğinde başarılı bir HTTP yanıtı ve oynatılabilir video gerekir. HTML hata sayfasının HTTP 200 dönmesi yeterli değildir. İndirme işlemi de Android'e aittir.
+- Katalog görüntüleme ile Premium yayın/indirme yetkileri Android tarafından yönetilir. Eklenti içinde üyelik bilgisi veya Xtream kimlik bilgisi istemeyin.
+- TMDB katalog dilinin (örneğin `tr-TR`, `en-US`) yayın diliyle ilgisi yoktur.
+
+## 2. Depo düzeni
 
 ```text
 zeroiptv-extensions/
-├── plugins/             # Her site için tek Python dosyası
-├── extractors/          # Her çözücü için tek Python dosyası
-├── common/              # Pluginlerin ortak yardımcıları
-├── packages/            # Otomatik ZIP paketleri
-├── repo.tsv             # Stable plugin indeksi
-├── repo_beta.tsv        # Beta plugin indeksi
+├── plugins/             # Her sağlayıcı için tek .py dosyası
+│   ├── dizibox.py       # SDK 4 + geçiş dönemi SDK 3 uyumu
+│   └── ...
+├── extractors/          # Her bağımsız çözücü için tek .py
+├── common/              # İsteğe bağlı ortak Python yardımcıları
+├── packages/            # build.py tarafından üretilen ZIP paketleri
+├── repo.tsv             # Stable eklenti indeksi
+├── repo_beta.tsv        # Beta eklenti indeksi
 ├── extractors.tsv       # Stable extractor indeksi
 ├── extractors_beta.tsv  # Beta extractor indeksi
 ├── build.py
 ├── test_plugins.py
 ├── test_extractors.py
 ├── requirements.txt
-└── .github/workflows/   # Paketleme ve silme iş akışları
+└── .github/workflows/
 ```
 
-Plugin metadata alanı `TYPE` içerik kategorisidir; extractor için zorunlu değildir. Medya biçimi ise `mimeType` ile ifade edilir; `type: "hls"` SDK medya sözleşmesinin parçası değildir.
+DiziBox 15, bu depoda SDK 4'e geçirilen ilk sağlayıcıdır. Diğer sağlayıcılar eski sözleşmeleriyle korunmuştur; TMDB ekranından yayın bulabilmeleri için sırayla `find_sources` eklenmelidir. Eski SDK 3 sağlayıcılarının indekste görünmesi tek başına SDK 4 desteği demek değildir. Extractor sözleşmesi değişmediğinden mevcut extractor'lar yeniden kullanılabilir.
 
-## 2. Dört sabit içerik bölümü
+## 3. Metadata ve fonksiyon sözleşmesi
 
-| Tek dosyadaki fonksiyon | Ekran adı | Kart türü (`kind`) |
-|---|---|---|
-| `get_home(ctx, page=1)` | Son Bölümler | `episode` |
-| `get_series(ctx, page=1)` | Diziler | `series` |
-| `get_movies(ctx, page=1)` | Filmler | `movie` |
-| `get_animes(ctx, page=1)` | Animeler | `series`, `episode` veya `movie` |
-
-- Dört fonksiyon isteğe bağlıdır; en az biri bulunmalıdır. Fonksiyon varsa ilgili bölüm gösterilir, yoksa hiç gösterilmez. Boş `def`, `pass`, `...` ile sahte fonksiyon tanımlamayın. Sıra sabittir: Son Bölümler → Diziler → Filmler → Animeler.
-- `build.py` dosyayı çalıştırmadan AST ile üst düzey `def` tanımlarını bulur ve `repo.tsv` üretir. Android paketi çalıştırırken gerçek çağrılabilir fonksiyonların indeksle eşleşmesini kontrol eder. Fonksiyon eklemek veya kaldırmak için APK değiştirilmez; VERSION artırılır ve paket yeniden üretilir.
-- `get_popular`, `get_genres` vb. yardımcı olabilir ama yeni ekran bölümü oluşturmaz. Özel row listeleri ve kategori paneli yoktur. Arama ve favoriler ana navigasyondadır; yenileme eklentiler alt menüsündedir.
-- Sağlayıcı seçimi yoktur; içerik türüne göre bütün etkin sağlayıcılar ortak katalogda gösterilir. Açılışta ilk sayfalar hazırlanır. Anime filmse `kind="movie"`, bölümlü anime ise `kind="series"` veya `"episode"` döndürün. Ayrı anime oynatıcısı yoktur.
-
-## 3. Dosya düzeni ve metadata
-
-
-
-Her site için yalnız bir `.py` dosyası yazılır. Eski `plugins/dizibox/` benzeri klasörler SDK 3 oluşturucusu tarafından kullanılmaz. Paket oluşturucu tek dosyayı ZIP içindeki sürüme özel `__init__.py` olarak paketler; bunu kendiniz oluşturmayın. İsteğe bağlı `common/` yardımcılarını tüm paketlere sürümlü olarak ekler. `from .common.utils import absolute_https, text` gibi göreli import kullanılabilir; diğer eklentileri import etmeyin. `common/` değişirse tüm aktif eklentilerin VERSION değerlerini artırın, çünkü paket hash'leri değişir. DiziBox tek başına gerekli yardımcıları içerir.
-
-### Dosyanın üst kısmındaki metadata
+Her sağlayıcı için `plugins/<id>.py` dosyası açın. Üst düzey literal metadata:
 
 ```python
-ID = "orneksite"                 # dosya adıyla aynı, kalıcı
+ID = "ornek_site"                 # dosya adıyla aynı, kalıcı
 NAME = "Örnek Site"
-VERSION = 1                      # pozitif tam sayı, her değişiklikte artır
-TYPE = "mixed"                   # series / movie / mixed
-BASE_URL = "https://example.com"  # yalnız HTTPS origin, sonda / yok
-PREVIOUS_HOSTS = ()               # eski domainler, protokol/yol yok
+VERSION = 1                       # her paket değişiminde artır
+TYPE = "series"                   # series / movie / mixed
+BASE_URL = "https://example.com"  # HTTPS origin; yol veya sonda / yok
+PREVIOUS_HOSTS = ()                # eski hostlar, protokolsüz
 ENABLED = True
+CHANNEL = "beta"                   # isteğe bağlı: beta veya stable
 ```
 
-Yedi metadata alanı zorunlu, üst düzey ve literal değer olmalıdır (hesaplanan ifadeler değil). ID küçük ASCII harfle başlar, küçük harf/rakam/alt çizgi kullanır, en fazla 50 karakterdir. Domain değiştiğinde ID değiştirmeden BASE_URL ve PREVIOUS_HOSTS güncellenir; VERSION artırılır. İçerik yolları `/ornek-dizi/` gibi domain bağımsız olmalıdır. Poster, altyazı ve gerçek medya için tam HTTPS URL kullanılır.
+- ID küçük ASCII harfle başlar, küçük harf/rakam/alt çizgi kullanır; en fazla 50 karakter. VERSION pozitif tam sayı, 2147483647'den küçüktür. NAME 1–100 karakterdir. BASE_URL kullanıcı bilgisi, port, yol, sorgu veya fragment içermemelidir.
+- TYPE içerik türünü ifade eder, medya formatını değil. `series`: dizi/bölümlü anime; `movie`: film; `mixed`: ikisi. Yalnız gerçekten desteklenen içerikleri işleyin; örneğin sağlayıcı anime sunmuyorsa anime isteğine `[]` dönebilir.
+- SDK 4 için zorunlu giriş `find_sources(ctx, item)` fonksiyonudur. `resolve_source(ctx, source)` isteğe bağlıdır. Yoksa runtime doğrudan `ctx.extract(source["extractor"], source)` çağırır.
+- İki fonksiyon da üst düzey normal `def` ve iki konumsal parametre almalıdır. `async def`, dinamik alias, decorator ile değiştirme veya import sırasında ağ isteği kullanmayın.
+- Yeni SDK 4 eklentisinde `get_home`, `get_series`, `get_movies`, `get_animes`, `search`, `get_details`, `get_sources`, `resolve` zorunlu değildir. Geçiş döneminde bunlar yalnız gerçek SDK 3 uyumu gerekiyorsa tutulabilir (bkz. bölüm 11).
+- Domain değişiminde ID sabit kalır; BASE_URL ve PREVIOUS_HOSTS değişir, VERSION artırılır.
+- Eklentinin yardımcı fonksiyonları aynı dosyada veya `common/` içinde bulunabilir. Örneğin `from .common.utils import absolute_https`. Diğer eklentileri doğrudan import etmeyin. Common kodu değişirse etkilenen tüm eklenti sürümlerini artırın.
 
-### Fonksiyon kuralları
+## 4. Android'den gelen istek — `find_sources(ctx, item)`
 
-Build için zorunlu: `search(ctx, query)`, `get_details(ctx, path)`, `resolve(ctx, path)`. V30 kaynak seçimi için ayrıca `get_sources(ctx, path)` tanımlayın; `resolve_source(ctx, source)` isteğe bağlıdır. Dört içerik fonksiyonundan en az biri zorunludur. Tüm bu fonksiyonlar üst düzey normal `def`, iki konumsal parametre olmalıdır; `async def`, decorator ile değiştirme, dinamik alias veya iç içe fonksiyon kullanmayın. Liste fonksiyonları için `page=1` önerilir. Sezon, bölüm, şifreleme, HTTP başlığı ve diğer yardımcı fonksiyonların isimleri serbesttir; hepsini aynı dosyada yazın. Android işlemleri arka plan thread'inde çağırır. Import sırasında ağ isteği veya uzun işlem başlatmayın.
-
-
-## 4. HTTP, Logcat ve ayrıştırma
+Python'da `item` bir sözlüktür. Bir film veya bir bölüm bilgisi taşır. Aşağıdaki kimlik ve değerler temsili test verileridir.
 
 ```python
-from bs4 import BeautifulSoup
+# Dizi isteği:
+item = {
+    "tmdb_id": 12345,
+    "media_type": "tv",
+    "title": "Örnek Dizi",           # uygulamanın katalog dilindeki ad
+    "original_title": "Sample Series",
+    "year": 2025,                    # dizinin ilk yayın yılı
+    "is_anime": False,
+    "language": "tr-TR",             # katalog dili
+    "preferred_language": "tr-sub",  # seçilen yayın dili
+    "season": 2,
+    "episode": 9,
+    "episode_title": "9. Bölüm",
+}
 
-def get_document(ctx, path, operation="catalog"):
-    response = ctx.get(BASE_URL + path, operation=operation)
-    return BeautifulSoup(response.body, "html.parser"), response.url
+# Film isteği:
+movie = {
+    "tmdb_id": 67890, "media_type": "movie",
+    "title": "Örnek Film", "original_title": "Sample Film",
+    "year": 2024, "is_anime": False,
+    "language": "en-US", "preferred_language": "tr-dub",
+}
 ```
 
-### Genel HTTP API (V23)
-
-```python
-response = ctx.get("https://example.com/api/list", headers={"Accept": "application/json", "X-Client": "example"}, operation="catalog")
-data = response.json()
-response = ctx.post("https://example.com/api/form", data={"id": "123"}, operation="resolve")
-response = ctx.post("https://example.com/api/query", json={"page": 1}, operation="search")
-response = ctx.request("GET", "https://example.com/api/status", raise_for_status=False)
-```
-
-- `ctx.get(url, referer=None, headers=None, operation="catalog", **kwargs)` eski SDK 3 eklentileriyle uyumludur. `ctx.post` aynı parametreleri alır; varsayılan işlem `extractor`.
-- `ctx.request(method, url, referer=None, headers=None, operation="catalog", data=None, json=None, cookies=True, raise_for_status=True)`. GET, HEAD, POST, PUT, DELETE ve OPTIONS kabul edilir. POST/PUT için `data` form sözlüğü, çift listesi veya ham UTF-8 metin; `json` JSON olarak gönderilir. İkisi birlikte kullanılamaz. İçerik türü otomatik atanır, Python başlığıyla değiştirilebilir.
-- Yanıt: `body`, `text`, `url`, `content_type`, `status_code`, `headers` (başlık adı → değer listesi), `json()`. Başarısız HTTP durumları varsayılan olarak istisna üretir; `raise_for_status=False` ile yanıt okunabilir. Ağ/TLS hataları yine istisnadır.
-- API başlıklarının adı/değeri Python tarafından belirlenir; sağlayıcı veya domain adına göre Kotlin kuralı yoktur. Geçerli başlık adları, en fazla 64 alan, 4096 karakterlik değerler; kontrol karakterleri ve taşıma/proxy başlıkları kabul edilmez. Örneğin `Host`, `Connection`, `Content-Length`, `Accept-Encoding` motor tarafından yönetilir. Başka origin'e otomatik yönlendirmede özel başlıklar aktarılmaz; gövdeli yönlendirme reddedilir. Gerekirse hedefe yetkili ayrı istek açıkça yapılır.
-- Cookie jar her Python işlemine özeldir (`get_home`, `search`, `resolve` vb.); aynı işlemdeki çağrılar oturumu paylaşır. İşlemler arasında kalıcı çerez saklanmaz. `cookies=False` otomatik çerezleri devre dışı bırakır. Başka sağlayıcıyla oturum paylaşılmaz.
-- HTTP tanısı için `tag:ZeroExtensions` kullanın. Log ayrıntısı Android sürümüne göre değişebilir; hassas başlıkları, çerezleri ve imzalı URL değerlerini paylaşmadan önce maskeleyin.
-- HTTPS, 443, yerel adres kontrolü, 3 eşzamanlı istek, 2 MB yanıt, 256 KB istek gövdesi, 5 yönlendirme ve mevcut işlem zaman aşımı korunur. TLS doğrulaması kapatılamaz. Bu ağ katmanı erişim engelini aşmaz; API erişim yetkisi gereklidir.
-- Media3 oynatma başlıkları ayrı, eski SDK 3 izin listesine bağlıdır: `Accept`, `Accept-Language`, `User-Agent`, `Referer`, `Origin`, `Sec-CH-UA`, `Sec-CH-UA-Mobile`, `Sec-CH-UA-Platform`, `Sec-Fetch-Dest`, `Sec-Fetch-Mode`, `Sec-Fetch-Site`. API'deki özel başlıklar otomatik medya isteklerine aktarılmaz. Oynatıcıya yeni kimlik doğrulama/DRM protokolü eklenmedi.
-- Python 3.11 ve BeautifulSoup 4.13.4 mevcut. Ağ için doğrudan `urllib`/`requests` kullanmayın. WebSocket, tarayıcı JavaScript yürütme, multipart/binary upload veya yeni yerel kütüphaneler bu SDK kapsamı dışında.
-
-## 5. Liste fonksiyonları ve dönüş biçimi
-
-Her içerik fonksiyonu aşağıdaki Python sözlüğünü döndürür. `page` 1'den başlar. Motor sayfa numarasını ve cache'i yönetir; sayfanın kendisini baştan sona taramayın.
-
-```python
-# Tek eklenti dosyasında (sentetik sözleşme örneği)
-def get_series(ctx, page=1):
-    return {
-        "items": [
-            {"path": "/sample-series/", "title": "Örnek Dizi",
-             "poster": "https://example.com/poster.jpg", "label": "2026", "kind": "series"}
-        ] if page == 1 else [],
-        "next": False,
-    }
-```
-
-| Alan | Tip | Açıklama |
+| Alan | Tip | Anlamı |
 |---|---|---|
-| `items` | list | İçerik kartları; zorunlu |
-| `next` | bool | Gerçekten sonraki sayfa varsa True |
-| `path` | str | Kalıcı site içi yol; `/` ile başlar, `//` ile başlamaz |
-| `title` | str | Görünen film/dizi adı |
-| `poster` | str | Tam HTTPS görsel adresi veya boş metin |
-| `label` | str | Örn. `1. Sezon 5. Bölüm`; yoksa boş |
-| `kind` | str | `episode`, `series`, `movie`; açıkça belirtin |
+| `tmdb_id` | int | Pozitif TMDB katalog kimliği |
+| `media_type` | str | `tv` veya `movie` |
+| `title`, `original_title` | str | Yerelleştirilmiş/orijinal başlık |
+| `year` | int veya None | Varsa filmin veya dizinin başlangıç yılı |
+| `is_anime` | bool | Anime olup olmadığı |
+| `language` | str | TMDB katalog dili |
+| `preferred_language` | str, isteğe bağlı | `tr-sub` veya `tr-dub` |
+| `season`, `episode` | int | TV için zorunlu; sezon ≥ 0, bölüm ≥ 1 |
+| `episode_title` | str | TV bölümü başlığı |
 
-`get_home(ctx, page=1)` için aynı sözleşme ve `kind="episode"`; `get_movies(ctx, page=1)` için `kind="movie"`; `get_animes(ctx, page=1)` için ve gerçek içerik türü kullanılır. Sonraki sayfa yoksa `next=False`. Gerçek boş sonuç `{"items": [], "next": False}`; kaynak hatasını boş katalog gibi döndürmeyin, istisna üretin. Böylece son başarılı cache korunabilir.
+Film isteğinde sezon/bölüm alanları yoktur. TMDB ID'yi siteye zorla göndermeyin; doğrulanmış bir eşleme tablosu varsa yerel kimlik olarak kullanabilirsiniz. Tercih alanı verilmediyse her iki doğrulanmış Türkçe yayın türü döndürülebilir. Geçerli olmayan bir tercih varsa açık hata verin.
 
-## 6. Arama — search
+### Eşleşme yöntemi — DiziBox örneği
 
-```python
-def search(ctx, query):
-    # Siteye uygun arama ve URL kodlaması burada yapılır.
-    return {"items": [], "next": False}
+DiziBox'taki kullanılan bölüm kalıbı:
+
+```text
+/<dizi-slug>-<sezon>-sezon-<bölüm>-bolum-izle/
 ```
 
-Arama seçili eklenti genelindedir; seçili içerik sekmesiyle filtrelenmesi zorunlu değildir. Aynı kart sözleşmesini döndürür. Arama sayfalaması bu sürümde yoktur. `query` metindir, URL'ye eklemeden önce uygun biçimde kodlayın. Örnekteki boş sonuç yalnız sözleşmeyi göstermek içindir; gerçek eklenti kaynak aramasını uygulamalıdır.
+Eklenti `original_title` ile başlar; noktalama ve Türkçe karakterleri sitenin slug düzenine göre normalleştirir, gerekirse `title` ve yıl eklenmiş sınırlı adayları dener. Bu yöntem sitenin genel arama sayfasını veya tüm kataloğunu çekmek zorunda değildir. Başlık/slug, sezon, bölüm ve varsa dizi yılı ile eşleşme denetlenir. Canonical/OG URL ve yönlendirmeler katı kontrol edilir. Farklı bir bölüm veya uyuşmayan başlık/yıl reddedilir.
 
-## 7. Bilgi paneli, sezon ve bölümler — get_details
+Her sağlayıcının URL yapısı kendisine aittir, DiziBox kalıbını diğer sağlayıcılara körü körüne kopyalamayın. Başlık aynı olan iki yapımda yıl veya başka kesin kimlik bulunmuyorsa %100 eşleşme garantisi yoktur; şüpheli kaynakları vermeyin. Gerekirse sağlayıcıya özgü doğrulanmış eşleme/alias tablosu ekleyin.
 
-```python
-def get_details(ctx, path):
-    return {
-        "path": "/sample-series/",     # dizinin kalıcı ana yolu
-        "title": "Örnek Dizi",
-        "poster": "https://example.com/poster.jpg",
-        "plot": "Örnek açıklama.",
-        "episodes": [
-            {"path": "/sample-series-s1-e1/", "title": "1. Bölüm", "season": 1, "number": 1},
-            {"path": "/sample-series-s1-e2/", "title": "2. Bölüm", "season": 1, "number": 2},
-        ],
-        "complete": True,
-    }
-```
+## 5. Kaynak keşfi ve kesin yayın dili
 
-`path`, `title`, `episodes` zorunludur. `poster` ve `plot` boş olabilir. `season` ve `number` tam sayı; `path` ve `title` metin olmalıdır. Film için `episodes=[]`, `path` filmin oynatılacak yolu. Diziye son bölüm kartından girildiğinde `path` mümkünse dizinin ana yoluna normalleştirilir. Sezon ve bölüm yardımcı fonksiyonlarının isimleri serbesttir; `get_details` bunları çağırıp **tek** sonuç döndürür. Eksik sezon isteği varsa `complete=False`; mevcut cache'deki bölümlerle birleştirilir. Tam başarıda `complete=True`. Sezon ve bölüm sırasını sayısal tutun, aynı yolları tekrarlamayın.
+`find_sources(ctx, item)` en fazla 100 kaynak içeren Python `list[dict]` döndürür. Kaynak bulunamadıysa `[]`; ağ/erişim hatasıysa açık istisna. Tek kaynağa çözümlemeden önce bütün embed seçeneklerini açmayın.
 
-Kartın üzerine gelindiğinde motor site detayını otomatik çekmez; hazır detay cache'i ve mevcut TMDB paneli kullanılır. `get_details` içerik açıldığında çağrılır. `year`, `rating`, `actors` gibi özel alanlar bu SDK'nın kaynak detay modelinde okunmaz; bunlar için mevcut TMDB arayüzü kullanılmaya devam eder. Panel tasarımı Kotlin'dedir, `detailpanel.py` yazmayın.
+| Alan | Görevi |
+|---|---|
+| `name` | Kısa kaynak adı |
+| `extractor` | Depodaki geçerli extractor ID'si |
+| `url` | Çözülecek embed/kaynak veya gerçek HTTPS medya adresi |
+| `language` | Kesin olarak `tr-sub` (Türkçe Altyazı) / `tr-dub` (Türkçe Dublaj) |
+| `key` | Sağlayıcı içindeki benzersiz, sürümler/bölümler arasında mümkün olduğunca sabit alternatif kimliği |
+| `referer` | Gerekiyorsa gerçek kaynak sayfası |
+| diğer alanlar | Eklentinin resolve_source için ihtiyaç duyduğu doğrulanmış payload |
 
-## 8. V30 kaynak keşfi ve seçimi
+Genel `sub`, `dub`, `local`, `unknown` SDK 4 Türkçe katalog sonuçlarında yeterli değildir. Türkçe olduğu kesinleşmeyen adayları döndürmeyin. Farklı dil kaynakları tek kayda birleştirilmez. Dil tercihi varsa eklentide erken filtreleyin; Android de aynı kurala göre filtre uygular.
 
-`get_sources(ctx, path)` bir liste döndürür. Site/metadata isteği yapılabilir, fakat bütün embed adresleri çözülmez. Kaynaklar kullanıcıya seçenek olarak sunulur. Seçilen kaynak dışında extractor çalıştırmayın.
+Örnek, yalnız sözleşmeyi gösteren **sentetik** bir SDK4 eklentisi:
 
 ```python
-def get_sources(ctx, path):
-    # Temsili: gerçek sitede yetkili metadata yanıtından alınır.
-    return [{
-        "name": "Örnek (ALTYAZI)",
-        "extractor": "direct",
-        "url": "https://example.com/authorized/master.m3u8",
-        "language": "sub",
-        "key": "direct:sub",
-        "referer": BASE_URL + "/",
-    }]
+ID = "ornek_site"
+NAME = "Örnek Site"
+VERSION = 1
+TYPE = "series"
+BASE_URL = "https://example.com"
+PREVIOUS_HOSTS = ()
+ENABLED = True
+CHANNEL = "beta"
 
+def find_sources(ctx, item):
+    if item["media_type"] != "tv":
+        return []
+    # Yetkili sisteminizden tam başlık/yıl/sezon/bölüm eşleşmesi alın.
+    # Aşağıdaki örnek kaynaksız bir fixture; gerçek URL uydurmayın.
+    matched_sources = []
+    preferred = item.get("preferred_language")
+    if preferred is not None and preferred not in ("tr-sub", "tr-dub"):
+        raise ValueError("Geçersiz yayın dili")
+    candidates = []
+    for source in matched_sources:
+        language = source["language"]
+        if language not in ("tr-sub", "tr-dub"):
+            continue
+        if preferred is not None and language != preferred:
+            continue
+        candidates.append({
+            "name": source["name"],
+            "extractor": source["extractor"],
+            "url": source["url"],
+            "language": language,
+            "key": source["key"],
+            "referer": source["referer"],
+        })
+    return candidates[:100]
 
 def resolve_source(ctx, source):
     return ctx.extract(source["extractor"], source)
 ```
 
-| Alan | Açıklama |
-|---|---|
-| `name` | Kullanıcıya gösterilen kaynak adı |
-| `extractor` | Extractor modülünün ID değeri |
-| `url` | Seçilen embed veya doğrudan medya adresi |
-| `language` | `sub`, `dub`, `local`, `unknown` gibi sabit kaynak dili kategorisi |
-| `key` | Bölümler arasında sabit, alternatifler arasında benzersiz kaynak kimliği |
-| `referer` | Gerekiyorsa gerçek kaynak sayfası |
-
-Kaynak payload'ında diğer çözümleme alanları taşınabilir. `resolve_source` yoksa runtime doğrudan `ctx.extract` çağırır. Siteye özel aracı iframe veya POST işlemi gerekiyorsa seçilen kaynak için `resolve_source` içinde yapılır. Sezon indirmesinde `extractor + language + key` tam ve tekil eşleşmelidir. Farklı bölümlerde aynı sağlayıcı/dil/varyant için aynı key kullanılır; farklı alternatiflerde aynı key kullanılmaz. Eşleşme yoksa otomatik başka sağlayıcıya geçilmez.
-
-`resolve(ctx, path)` eski SDK çağrıları ve build sözleşmesi için korunur. Eski istemci desteği hedefleniyorsa gerçek medya sözlüğü döndüren legacy uygulama korunmalıdır. V30'da kaynak keşfi ve çözümleme ayrıdır.
-
-## 9. Extractor geliştirme
-
-`extractors/<id>.py` oluşturun. `ID`, `VERSION`, `ENABLED` üst düzey literal değerlerdir. ID dosya adıyla aynı olmalıdır; küçük ASCII harfle başlar, küçük harf/rakam/alt çizgi içerir, en fazla 50 karakterdir. VERSION pozitif tam sayıdır ve 2147483647'den küçüktür. `CHANNEL` isteğe bağlıdır. `NAME`, `TYPE`, `BASE_URL`, `PREVIOUS_HOSTS` extractor metadata zorunlulukları değildir.
-
-Aşağıdaki örnek, yalnız izinli doğrudan HLS adresi kabul eden sentetik bir extractor şablonudur. Depodaki `direct.py` daha fazla uzantıyı destekler. Gerçek embed extractor'ında `ctx.get` ile yetkili sayfayı okuyup doğrulanmış HTML/API alanlarından medya adresi çıkarılır; erişim engelinde açık hata üretilir.
+Bir kaynak kaydı şu biçimde olabilir (örnek URL gerçek medya değildir):
 
 ```python
-CHANNEL = "beta"
-ID = "ornek_hls"
+{
+    "name": "Örnek Kaynak",
+    "extractor": "direct",
+    "url": "https://example.com/authorized/master.m3u8",
+    "language": "tr-sub",
+    "key": "direct:tr-sub:main",
+    "referer": "https://example.com/authorized/",
+}
+```
+
+Aynı sağlayıcı ve dil için iki alternatifin key'i farklı olmalıdır. Key içine geçici token, sorgu imzası, zaman damgası veya rastgele değer koymayın. Android sağlayıcı ID'si, extractor, dil ve key birleşimiyle tekilleştirir. Oynatıcı hatasında denenmiş kaynağı tekrar döngüye sokmaz.
+
+`resolve_source` yalnız verilen adayı çözer; kendi içinde farklı dile veya başka bölüme geçmez. Kaynak sayfası başka bir bölüme yönlendirildiyse veya dil kanıtı seçilen dille çelişiyorsa hata üretir. Geçici medya URL'leri kalıcı katalog cache'ine yazılmaz.
+
+## 6. Extractor sözleşmesi (SDK 3 ile aynı)
+
+Bağımsız çözücü: `extractors/<id>.py`. Zorunlu üst düzey literal metadata: ID, VERSION, ENABLED. CHANNEL isteğe bağlıdır. TYPE/NAME/BASE_URL extractor için zorunlu değildir.
+
+```python
+ID = "ornek_medya"
 VERSION = 1
 ENABLED = True
+CHANNEL = "beta"
 
 from urllib.parse import urlsplit
 
-
 def resolve(ctx, source):
     url = source["url"]
-    parsed = urlsplit(url)
-    if (parsed.scheme != "https" or not parsed.hostname
-            or parsed.username or parsed.password):
-        raise ValueError("Geçersiz HTTPS adresi")
-    if not parsed.path.lower().endswith(".m3u8"):
-        raise ValueError("HLS adresi gerekli")
-    headers = dict(source.get("headers") or {})
+    # Bu örnek yalnız izinli doğrudan HLS URL'sini kabul eder.
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+        raise ValueError("Geçersiz medya adresi")
+    if not parts.path.lower().endswith(".m3u8"):
+        raise ValueError("HLS kaynağı gerekli")
+    headers = {"Accept": "*/*"}
     if source.get("referer"):
         headers["Referer"] = source["referer"]
+    response = ctx.get(url, headers=headers, operation="extractor")
+    if not response.body.lstrip("\ufeff \r\n\t").startswith("#EXTM3U"):
+        raise ValueError("Geçerli HLS manifesti değil")
     return {
-        "url": url,
+        "url": response.url,
         "mimeType": "application/x-mpegURL",
-        "headers": dict(headers),
         "manifestHeaders": dict(headers),
+        "headers": dict(headers),
         "subtitles": [],
     }
 ```
 
-Plugin kaynak kaydında `extractor="ornek_hls"` kullanıldığında runtime ilgili paketi seçer. Yeni extractor bir site tarafından çağrılmıyorsa katalogda kendiliğinden görünmez. APK'ya yeni sağlayıcı veya extractor eklemek gerekmez; SDK'nın mevcut yeteneklerini aşan yeni protokoller istisnadır.
+Gerçek sitede gerekli olan, yetkili HTML/API'den doğrulanmış oynatılabilir medya adresini ve gerçek başlıkları almaktır. Geçerli erişim yoksa açık hata verin; Android'e HTML, login veya hata sayfası URL'si döndürmeyin. Yeni extractor kimliği Android koduna sabit olarak eklenmez. Uygulama gerektiğinde ilgili ZIP paketini indirir ve SHA-256 doğrular.
 
-## 10. Ortak medya sonucu ve HTTP başlıkları
+## 7. Medya, VTT ve SRT sözleşmesi
 
-Extractor `resolve(ctx, source)` ve legacy plugin `resolve(ctx, path)` oynatma için çağrılır. Video dosyasını Python indirmez ve dönüştürmez; erişim yetkisi olan oynatılabilir HTTPS medya URL'sini ve başlıkları döndürür. `url` bir HTML sayfası değil gerçek HLS/MP4/DASH kaynağı olmalıdır. Geçerli yetkilendirme yoksa açık hata üretin.
-
-```python
-# Aynı dosyada başlık sözlükleri — örnek
-M3U8_HEADERS = {"Accept": "*/*"}
-SEGMENT_HEADERS = {"Accept": "*/*"}
-```
+Extractor veya eklenti oynatılabilir bir Python sözlüğü döndürür. Video ya da altyazı dosyalarını Python'da indirmeyin; bunları Android oynatma/indirme motoruna teslim edin.
 
 ```python
-# Aynı dosyada resolve — sentetik dönüş örneği (gerçek video değildir)
-
-def resolve(ctx, path):
-    # Gerçek eklentide yetkili kaynak API'sinden medya URL'sini alın.
-    return {
-        "url": "https://example.com/authorized/master.m3u8",
-        "mimeType": "application/x-mpegURL",
-        "manifestHeaders": dict(M3U8_HEADERS),
-        "headers": dict(SEGMENT_HEADERS),
-        "subtitles": [
-            {"url": "https://example.com/authorized/tr.vtt", "language": "tr",
-             "label": "Türkçe", "mimeType": "text/vtt"}
-        ],
-    }
+return {
+    "url": "https://example.com/authorized/master.m3u8",
+    "mimeType": "application/x-mpegURL",
+    "manifestHeaders": {"Accept": "*/*"},
+    "headers": {"Accept": "*/*"},
+    "subtitles": [
+        {
+            "url": "https://example.com/authorized/tr.vtt",
+            "language": "tr",
+            "label": "Türkçe",
+            "mimeType": "text/vtt",
+        },
+        {
+            "url": "https://example.com/authorized/tr.srt",
+            "language": "tr",
+            "label": "Türkçe",
+            "mimeType": "application/x-subrip",
+        },
+    ],
+}
 ```
 
-| Alan | Görev |
+Bu örnekteki iki altyazı yalnız formatları gösterir; gerçek kaynakta mevcut olan, seçilen videoya ait doğrulanmış altyazılar döndürülür.
+
+| Alan | Açıklama |
 |---|---|
-| `url` | Gerçek oynatılabilir HTTPS adresi (zorunlu) |
-| `mimeType` | HLS için `application/x-mpegURL`, MP4 için `video/mp4`, DASH için `application/dash+xml` veya boş (otomatik) |
-| `manifestHeaders` | İlk manifest isteğinin başlıkları |
-| `headers` | Diğer medya isteklerinin ortak başlıkları (alt manifest, segment, vb.) |
-| `subtitles` | İsteğe bağlı liste, yoksa `[]` |
+| `url` | Oynatılabilir tam HTTPS URL; zorunlu |
+| `mimeType` | HLS: `application/x-mpegURL`, MP4: `video/mp4`, DASH: `application/dash+xml`; bilinmiyorsa Android otomatik algılayabilir |
+| `manifestHeaders` | İlk manifest isteği için başlıklar |
+| `headers` | Alt manifest, segment ve diğer medya isteklerinin başlıkları |
+| `subtitles` | En fazla 50 altyazı kaydı; yoksa `[]` |
+| altyazı `url` | Gerçek VTT/SRT HTTPS adresi |
+| altyazı `language` | Türkçe için `tr` |
+| altyazı `label` | Örneğin Türkçe |
+| altyazı `mimeType` | VTT: `text/vtt`, SRT: `application/x-subrip` |
 
-Başlık değerleri tamamlanmış metin olmalıdır; gerekiyorsa dinamik değerleri Python içinde oluşturun. SDK genel amaçlı `{sourceUrl}` şablonlarını otomatik çözmez. Altyazıda `url` ve `mimeType` zorunlu, `language` ve `label` isteğe bağlı. WebVTT için `text/vtt`, SRT için `application/x-subrip`. HLS içindeki çoklu ses ve altyazı Media3 tarafından desteklenir; Python sonucu ayrı ses listesi kabul etmez. Dizi ve anime bölümleri `SeriesPlayer`, film ve anime filmleri `MoviesPlayer` ile açılır. Oynatma adresi kalıcı katalog cache'ine yazılmaz.
-
-## 11. Önbellek ve çalışma sırası
-
-- Uygulama açılışında, başarılı Xtream oturumundan sonra GitHub kontrolü yapılır; anasayfa bunu beklemez. Python ilk katalog/detay/oynatma çağrısında başlatılır.
-- Depo, liste, arama ve detay cache süresi 30 dakikadır. Ekranda eski kayıt varsa gösterilir, ihtiyaç halinde yenilenir. Bir bölüm yalnız görünürken veya ilgili detay/arama akışı sırasında yenilenir; dört bölüm sürekli topluca taranmaz. Uygulama kapalıyken 30 dakikalık kontrol garanti edilmez.
-- Manuel yenileme ve depo yenileme mevcuttur. Kaynak hatasında eski katalog korunur. Eklenti paketi/indeks yükseltilince yeni bölüm metadatası güncellenir. İçerik cache'i eklenti sürümü, sekme, sayfa ve arama bazında ayrılır. Her içerik fonksiyonu kendi kaynak kartının posterini döndürür; farklı sekmelerin posterlerini veya kart kimliklerini birleştirmeyin. Son Bölümler bölüm görselini, Diziler dizi afişini, Filmler film afişini, Animeler anime afişini kullanır. Aynı görsel URL’sinin Coil önbelleğinde paylaşılması normaldir.
-- `ctx.get` ağ sınırlarını uygular; Python'da sonsuz döngü, sınırsız thread, toplu site taraması ve beklemeler kullanmayın. Gerekirse sınırlı paralellik kullanın. Oynatma işlemini açılışta tetiklemeyin.
-
-## 12. Stable / Beta ve yayınlama
-
-Yeni plugin veya extractor için VERSION=1 kullanın. Kod veya ayar değiştiğinde VERSION artırın. Eski kodu geri yüklemek için de daha yüksek sürümle yayınlayın. `common/` değişirse onu içeren tüm pluginlerin sürümünü artırın.
+Eğer altyazı bilgisi sağlayıcının kendi API'sinden keşfedilmiş ve kullanılan extractor harici altyazı döndürmüyorsa, seçilen kaynağın doğrulanmış altyazı listesini `resolve_source` içinde medya sonucuyla birleştirin. Var olan `direct` extractor payload'daki altyazıyı otomatik kopyalamaz.
 
 ```python
-CHANNEL = "beta"
-# Test tamamlandıktan sonra yalnız bu satırı değiştirin:
-# CHANNEL = "stable"
+def resolve_source(ctx, source):
+    media = ctx.extract(source["extractor"], source)
+    # verified_subtitles: aynı videoya ait, Python tarafında önceden
+    # doğrulanmış tam URL, tr dil etiketi ve MIME bilgisine sahip kayıtlar.
+    tracks = list(media.get("subtitles") or []) + list(source.get("verified_subtitles") or [])
+    media["subtitles"] = list({t["url"]: t for t in tracks}.values())[:50]
+    return media
 ```
 
-CHANNEL tek satır ve sütun başında olmalıdır; ZIP içine alınmaz. Belirtilmezse yeni/değişmiş kaynak Beta olur, değişmemiş stable kaynak stable kalır. Beta indeksi tüm etkin kaynakları içerir. Stable paket Beta testi sırasında korunur. Beta'dan stable'a terfide yalnız CHANNEL değişirse aynı VERSION ve aynı paket korunur. Aynı VERSION ile farklı paket içeriği yayınlanamaz; sürüm düşürülemez. `ENABLED=False` veya dosyanın silinmesi kaynağı iki kanaldan da kaldırır. Kanal değişikliği uygulama işlemi yeniden başlatıldığında geçerli olur.
+- Altyazı adresini bulma, relatif URL'yi tam URL'ye çevirme ve biçim/dil doğrulaması **Python eklentisi veya extractor** sorumluluğundadır. Android başka sitede altyazı aramaz.
+- HLS içine gömülü veya videoya işlenmiş altyazı varsa dış adres gerekmez; `subtitles=[]` dönebilir. Gömülü çoklu ses/altyazı izlerini Media3 işler.
+- DiziBox SDK4 seçilen sayfa/oynatıcının açıkça sunduğu Türkçe VTT/SRT track bilgilerini ve extractor'dan gelen Türkçe altyazıları birleştirir; aynı adresi iki kere döndürmez. Bilinmeyen URL veya dil uydurmaz.
+- Android medya modeli ayrı altyazı HTTP başlık alanını veya ayrı ses dosyası listesini kabul etmez. Özel yeni protokol gerekiyorsa Android SDK değişikliği gerekir.
+- `tr-sub` seçimi yabancı ses/Türkçe altyazıyı, `tr-dub` Türkçe ses/altyazı kapalı tercihini oynatıcıya iletir. Başlangıç iz tercihleri kaynağın gerçek etiketlerine bağlıdır; dil doğruluğu eklentinin sorumluluğundadır.
+- Sezonu indirmede dil bir kez seçilir; Android yayınlanmış her bölüm için ayrı `find_sources` çağrısı yapar. Gerektiğinde farklı sağlayıcının aynı dildeki kaynağı denenir. Henüz yayınlanmamış bölüm kilidi TMDB tarihine göre Android'dedir.
 
-Proje kökünde Python 3.11 ile:
+## 8. HTTP ve çalışma kuralları
+
+Ağ erişimi için yalnız SDK bağlamı kullanılmalıdır:
+
+```python
+from bs4 import BeautifulSoup
+
+response = ctx.get(BASE_URL + "/authorized/", operation="sources",
+                   raise_for_status=False)
+if response.status_code in (404, 410):
+    # Kaynak gerçekten yoksa [] dönün.
+    pass
+elif response.status_code != 200:
+    raise ValueError(f"HTTP {response.status_code}")
+else:
+    doc = BeautifulSoup(response.body, "html.parser")
+```
+
+```python
+response = ctx.post(BASE_URL + "/api/query", json={"id": "fixture"}, operation="extractor")
+payload = response.json()
+response = ctx.request("HEAD", "https://example.com/authorized/media.mp4", raise_for_status=False)
+```
+
+- `ctx.get(url, referer=None, headers=None, operation="catalog", **kwargs)`; `ctx.post` aynı parametrelerle; `ctx.request(method, url, referer=None, headers=None, operation="catalog", data=None, json=None, cookies=True, raise_for_status=True)`.
+- GET, HEAD, POST, PUT, DELETE, OPTIONS desteklenir. `data` form sözlüğü/çift listesi/UTF-8 metin; `json` JSON gövdesi. Birlikte kullanılmaz.
+- Yanıt: `body`, `text`, `url`, `content_type`, `status_code`, `headers` (ad → değer listesi), `json()`. 404/410 temiz yok sonucu olabilir. 401/403, 429, 5xx veya ağ hataları geçerli video olarak kabul edilmez.
+- Motor HTTPS, TLS doğrulaması, 443, yerel adres kontrolü, 3 eşzamanlı istek, boyut/zaman aşımı ve yönlendirme sınırları uygular. Python'da doğrudan requests/urllib HTTP, WebSocket, tarayıcı JavaScript yürütme veya yeni yerel kütüphane kullanmayın.
+- Özel API başlıkları geçerli HTTP kuralları ile kullanılabilir. Host, Connection, Content-Length, Accept-Encoding gibi taşıma başlıkları motor tarafından yönetilir. Farklı origin'e otomatik yönlendirmede özel başlıklar aktarılmaz. Çerez oturumu tek Python işlemiyle sınırlıdır, başka eklentiye aktarılmaz.
+- Media3 medya başlıkları ayrı izin listesine tabidir: Accept, Accept-Language, User-Agent, Referer, Origin, Sec-CH-UA, Sec-CH-UA-Mobile, Sec-CH-UA-Platform, Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site. API Authorization/Cookie başlıklarının otomatik medya desteği yoktur.
+- Başlıkları Python'da gerçek değerleriyle üretin. Android özel şablonları kendiliğinden çözmez.
+- `ctx.log(...)` veya `print(...)` tanı için kullanılabilir. Android Studio Logcat: `tag:ZeroExtensions`. Hassas URL sorguları, erişim belirteçleri ve çerezleri paylaşmadan önce maskeleyin.
+- Sonsuz döngü, site çapında tarama, sınırsız thread veya tekrar deneme kullanmayın. Uygulama açılışında oynatma tetiklemeyin.
+
+## 9. Stable, Beta, sürüm ve yayınlama
+
+`CHANNEL = "beta"` ile yeni paket önce Beta kanalına alınabilir. Test tamamlanınca sadece CHANNEL satırını `"stable"` yapın; bu satır ZIP'e girmez ve içeriği değişmediyse VERSION aynı kalabilir. CHANNEL belirtilmezse yeni/değişen paket Beta'da, değişmeyen Stable paket Stable'da kalır. Beta indeksinde tüm etkin kaynaklar yer alır. Bu paket DiziBox 15'i Stable ve Beta indekslerine ekler; eski SDK3 fonksiyonları geçiş için korunur.
+
+- Aynı VERSION ile farklı ZIP yayımlanamaz. Kod/metadata değişiminde VERSION artırın.
+- Geri dönüş için eski kaynak kodunu daha büyük VERSION ile tekrar paketleyin. VERSION düşürülmez.
+- `ENABLED = False` veya dosyanın silinmesi her iki kanaldan kaynağı kaldırır.
+- Mevcut dört indeksi ve işaret ettikleri ZIP'leri koruyun; elle hash/indeks yazmayın. Build kullanılmayan paketleri temizler.
+- Common değişirse tüm ilgili paketlerin sürümlerini artırın. Diğer plugin/extractor paketlerini gereksiz yere değiştirmeyin.
+
+Windows PowerShell / diğer işletim sistemlerinde proje kökünde:
 
 ```bash
 python -m pip install -r requirements.txt
@@ -299,47 +351,58 @@ python build.py
 python -m unittest -v test_plugins test_extractors
 ```
 
-Mevcut dört indeks ve paketleri koruyun; elle düzenlemeyin. GitHub Actions → **ZeroIPTV Eklentilerini Paketle** → **Run workflow** ile oluşturma ve doğrulama yapılabilir. Yerel üretim tercih edilirse kaynaklar, indeksler ve ZIP paketleri aynı commit içinde gönderilir. Workflow için yazma izni gerekir. Uygulamada yenileyin veya yeniden açın. Normal eklenti güncellemesinde APK derlenmez.
+GitHub Actions → **ZeroIPTV Eklentilerini Paketle** → **Run workflow** aynı işlemler için dört indeks, paket bütünlüğü ve testleri doğrular. Yerel build yapıldıysa değişen kaynak, README, indeksler ve paketleri aynı commit'te gönderin. Workflow için repo yazma izni gerekir. Kanal/eklenti değişikliğini uygulamanın güncelleme kontrolü ile deneyin. Normal eklenti güncellemesinde yeniden APK derlemek gerekmez; SDK 4 özelliği için SDK 4 Android sürümü gereklidir.
 
-### Otomatik indeks biçimleri
+### İndeks ve ZIP uyumluluğu
 
-| İndeks | İlk satır | Satır alanları (TAB ayrımlı) |
+SDK 4 uygulaması **mevcut repo biçimini** kullanır. İlk satırı yanlışlıkla `ZEROIPTV-PYTHON-4` olarak değiştirmeyin.
+
+| İndeks | İlk satır | TAB ayrımlı alanlar |
 |---|---|---|
-| `repo.tsv`, `repo_beta.tsv` | `ZEROIPTV-PYTHON-3` | ID, VERSION, NAME, TYPE, BASE_URL, PREVIOUS_HOSTS, bölüm ID'leri, paket yolu, SHA-256 |
-| `extractors.tsv`, `extractors_beta.tsv` | `ZEROIPTV-EXTRACTORS-1` | ID, VERSION, paket yolu, SHA-256 |
+| repo.tsv / repo_beta.tsv | ZEROIPTV-PYTHON-3 | ID, VERSION, NAME, TYPE, BASE_URL, PREVIOUS_HOSTS, bölümler, paket, SHA-256 |
+| extractors.tsv / extractors_beta.tsv | ZEROIPTV-EXTRACTORS-1 | ID, VERSION, paket, SHA-256 |
 
-Plugin bölüm ID'leri: `sonbolumler,diziler,filmler,animeler`. Plugin ZIP: `packages/<id>-<version>.zip`, modül: `zeroext_<id>_v<version>/__init__.py`. Extractor ZIP: `packages/extractor_<id>-<version>.zip`, modül: `zeroextract_<id>_v<version>/__init__.py`. Extractor kaynak dosyası en fazla 500.000 bayt; her indeks en fazla 100 kayıt. SDK plugin paketinde en fazla 100 dosya, dosya başına 500 KB, toplam açılmış boyut 2 MB sınırı belgelenmiştir. ZIP içindeki dosyaları elle üretmeyin.
+SDK 4 katalog-only sağlayıcılarda build TYPE'a göre bölüm alanını üretir: series → diziler,animeler; movie → filmler; mixed → diziler,filmler,animeler. Bunlar eski feed listeleri değil, mevcut indeksin içerik türü işaretleridir. Gerçek kapsam `find_sources` içinde kontrol edilir.
 
-Varsayılan stable plugin indeksi: https://raw.githubusercontent.com/opitiopiti/zeroiptv-extensions/refs/heads/main/repo.tsv
+- Plugin: `packages/<id>-<version>.zip` → `zeroext_<id>_v<version>/__init__.py`.
+- Extractor: `packages/extractor_<id>-<version>.zip` → `zeroextract_<id>_v<version>/__init__.py`.
+- Her indekste en fazla 100 kayıt; plugin ZIP en fazla 100 dosya, dosya başı 500.000 bayt, toplam açılmış boyut 2 MB, ZIP de en fazla 2 MB. Extractor kaynak dosyası 500.000 bayt sınırına tabidir.
+- Stable indeks: https://raw.githubusercontent.com/opitiopiti/zeroiptv-extensions/refs/heads/main/repo.tsv
+- SHA-256 bütünlük denetimi dijital imza ve güvenli sandbox değildir. Yalnız güvenilen depodan paket kullanın; GitHub erişimlerini ve TLS doğrulamasını koruyun.
 
-Android seçilen extractor paketini gerektiğinde indirir ve SHA-256 değerini doğrular. SHA-256 dijital imza değildir.
+## 10. Test listesi
 
-## 13. Kontrol ve hata ayıklama
+Her sağlayıcıyı güncellerken gerçek kaynak erişim hakkı bulunan HTML/API örneklerinden hassas bilgileri temizleyip çevrimdışı fixture testleri oluşturun.
 
-- Fonksiyon adları birebir doğru mu? Yalnız gerçekten desteklenen içerik fonksiyonları var mı? Dosyanın VERSION değeri arttı mı?
-- Tüm kartların `kind`, `path`, `title` değerleri doğru mu? Sayfalama gerçekten sona eriyor mu? Bölümler tekil ve sıralı mı?
-- Manifest ve segment başlıkları ayrı mı? Kaynak erişim yetkisi var mı? JSON değil, Python sözlükleri mi dönüyor?
-- `python build.py` ve `python -m unittest -v test_plugins test_extractors` testleri geçiyor mu? Repo ve paket aynı commit'te mi?
-- Android Studio Logcat filtresi `tag:ZeroExtensions`. Repo/paket HTTP istekleri, katalog ve oynatıcı HTTP sonuçları görünür. 200 tek başına video başarısı anlamına gelmez. Hata durumunda HTTP satırları, kullanılan eklenti sürümü ve ilgili kaynak fixture'ını paylaşın.
+- [ ] Film, dizi ve anime kapsamı doğru mu; desteklenmeyen tür `[]` dönüyor mu?
+- [ ] Orijinal/yerel isim, noktalama, yıl, sezon ve bölüm eşleşmesi doğru mu?
+- [ ] Yanlış bölüm yönlendirmesi, aynı adlı yanlış yapım ve HTTP 200 hata sayfası reddediliyor mu?
+- [ ] `preferred_language=tr-sub` yalnız Türkçe altyazı; `tr-dub` yalnız Türkçe dublaj getiriyor mu?
+- [ ] Dil bilinmiyorsa tahmin yapılmıyor mu? Birden fazla alternatifin key'i benzersiz mi?
+- [ ] Keşif yalnız gereken sayfayı alıyor mu, seçilen tek extractor çözülüyor mu?
+- [ ] Başlıklar, MIME, VTT/SRT adresleri ve Türkçe dil etiketi doğru mu?
+- [ ] Hata sırasında boş listeyle yanlış kaynak yok sonucu karıştırılmıyor mu?
+- [ ] Build iki kez aynı SHA-256 sonucunu veriyor mu; sürüm ve iki kanal tutarlı mı?
+- [ ] Android'de iki dil seçimi, aynı dilde otomatik kaynak değişimi, kaldığı saniyeden devam, film/tek bölüm/sezon indir, çevrimdışı altyazı gerçekten çalışıyor mu?
 
-- `get_sources` yalnız keşif yapıyor mu? Seçilen tek extractor çağrılıyor mu? Kaynak key değerleri bölümden bağımsız ve benzersiz mi?
-- Stable/Beta indeksleri ve paketleri korunuyor mu? Aynı VERSION ile paket içeriği değiştirilmiş mi?
-- Altyazılarda `url`, `mimeType`, isteğe bağlı `language` ve `label` doğru mu? 401/403 durumları açık hata olarak işleniyor mu?
+Çevrimdışı fixture başarısı gerçek sitenin güncel HTML'sini ve gerçek cihazda oynatmayı garanti etmez. Bu sürümün testleri sentetik verilerdir; canlı site veya gerçek abonelik akışı ayrı doğrulanmalıdır.
 
-## 14. Güvenlik ve uyumluluk
+## 11. SDK 3'ten geçiş — yalnız geriye uyumluluk için
 
-Eklentiler uygulama yetkileriyle çalışabilen Python kodudur. SHA-256 bütünlük kontrolü izolasyon veya bağımsız imza sağlamaz. Xtream hesap bilgileri SDK'ya verilmez; bu gerçek sandbox değildir. GitHub yazma izinlerini koruyun, güvenilmeyen paketleri çalıştırmayın. TLS doğrulamasını kapatmayın; 401/403 gibi hataları medya biçimi hatasıyla karıştırmayın. Geçerli yetkilendirme yoksa açık hata verin. HTTP 200 yanıtı da tek başına oynatılabilir video anlamına gelmez.
+DiziBox mevcut kullanıcıların SDK 3 akışını bozmasın diye eski fonksiyonlarını korur. Yeni SDK 4 sağlayıcıları bunlara ihtiyaç duymaz. Eski feed'leri tutan bir eklenti varsa build, dört feed fonksiyonundan gerçekten bulunanların bölüm listesini üretir ve eski `search(ctx, query)`, `get_details(ctx, path)`, `resolve(ctx, path)` fonksiyonlarını zorunlu tutar.
 
-### Görsel başlıkları
+- `get_home(ctx, page=1)`, `get_series(ctx, page=1)`, `get_movies(ctx, page=1)`, `get_animes(ctx, page=1)` → `{"items": [...], "next": bool}`.
+- Eski kart alanları: path, title, poster, label, kind (`series`, `movie`, `episode`).
+- `search(ctx, query)` aynı kart sözleşmesini kullanır.
+- `get_details(ctx, path)` → path, title, poster, plot, episodes, complete; episode öğeleri: path, title, season, number.
+- Legacy `get_sources(ctx, path)` eski seçilebilir kaynak listesidir; `sub`, `dub`, `local`, `unknown` gibi eski kategoriler SDK3 ile uyumludur. Yeni `find_sources` ise aynı kategorileri açık Türkçe `tr-sub`, `tr-dub` sonucuna dönüştürür.
+- Eski poster başlıkları isteğe bağlı `poster_headers`: Referer (HTTPS, sorgu/fragment yok), User-Agent, Accept, Accept-Language.
+- SDK4 katalog-only sağlayıcılar eski SDK3 APK'larında geriye uyumlu değildir. Eski APK desteği gerekiyorsa gerçek eski fonksiyonları tutun veya Beta kanalında test edin. Eski yapının boş sahte fonksiyonlarını sırf uyum için yazmayın.
+- SDK4 TMDB ekranı eski plugin katalog fonksiyonlarından veri beklemez. Eski fonksiyonları korumak yeni ekranda eski katalog görünmesi anlamına gelmez.
 
-Katalog, arama ve detay nesnelerinde isteğe bağlı `poster_headers` kullanılabilir. Yalnız Referer (HTTPS, sorgu/fragment yok), User-Agent, Accept ve Accept-Language kabul edilir. Cookie, Authorization ve diğer başlıklar yok sayılır. Başlıklar yalnız ilgili poster URL'sine uygulanır. Görsel hata tanısı için desteklenen sürümlerde `tag:ZeroExtensionImages` kullanılabilir. Dizi/anime detayları aynı sezon/bölüm ekranı üzerinden gösterilir.
+## 12. Diğer eklentileri AI ile dönüştürme talimatı
 
-## 15. Yapay zekâ ile yeni eklenti hazırlama talimatı
+Bu README'yi, güncellenecek mevcut plugin Python dosyasını, varsa extractor kodunu ve erişim hakkınız bulunan gerçek HTML/API fixture örneklerini birlikte verin:
 
-Bu README'yi, erişim hakkınız olan sitenin mevcut kodunu ve gerçek HTML/API fixture örneklerini birlikte verin. Aşağıdaki talimatı kullanabilirsiniz:
+> ZeroIPTV SDK 4 sözleşmesine göre mevcut eklentiyi güncelle. TMDB katalog, poster ve sezon/bölüm listesini Android yönetiyor; yalnız find_sources(ctx, item) ve gerekirse resolve_source(ctx, source) ekle. TMDB ID'yi siteye zorla gönderme. Orijinal/yerel başlık, yıl, sezon ve bölüm ile gerçek içerik eşleştir; yanlış eşleşmede kaynak üretme. Siteye özgü doğrudan film/bölüm yolu varsa kullanılabilir. Tüm katalog ve sezonu tarama. preferred_language tr-sub/tr-dub seçimini uygula, diğer veya bilinmeyen dilleri döndürme. Kaynak key'leri sabit ve alternatifler arasında benzersiz olsun. Yalnız seçilen adayı çöz; var olan extractor'ı kullan. Sonuçta url, mimeType, headers, manifestHeaders, subtitles alanlarını döndür. Açıkça bulunan Türkçe VTT/SRT track'lerinin gerçek adreslerini, tr dil kodunu ve MIME türünü ver. Android başka yerde altyazı aramayacak. Ağ için ctx.get/ctx.post/ctx.request kullan; yeni bağımlılık ekleme. Eski SDK3 uyumu istenmişse gerçek eski fonksiyonları koru. Mevcut ID'yi değiştirme, VERSION artır. Yeni site yolları/API veya extractor yöntemleri uydurma. Çevrimdışı fixture testlerini yaz. İlgisiz eklentilere/Android koduna dokunma. build.py ile paket ve dört indeksi üret.
 
-> ZeroIPTV V30 / SDK 3 sözleşmesine uygun plugin ve gerekiyorsa bağımsız extractor hazırla. Plugin için `plugins/<id>.py`, extractor için `extractors/<id>.py` tam kodunu ver. Yalnız desteklenen katalog fonksiyonlarını tanımla; search, get_details, legacy resolve ve V30 get_sources sözleşmesini koru. Kaynak keşfinde bütün embed'leri çözme; yalnız seçilen kaynağı ctx.extract ile çöz. Kaynak key değerini bölümden bağımsız ve alternatifler arasında benzersiz tut. Tüm ağ isteklerini ctx.get, ctx.post veya ctx.request üzerinden yap. Yeni bağımlılık ekleme; Python 3.11 ve BeautifulSoup kullan. Medya sonucunda url, mimeType, headers, manifestHeaders, subtitles alanlarını; altyazıda language ve mimeType alanlarını doğru kullan. İçerik path değerleri domain bağımsız olsun. Yeni dosyada VERSION=1, değişiklikte VERSION artır. Bilinmeyen seçicileri, API yollarını veya oynatma yöntemlerini uydurma. Çevrimdışı fixture testlerini ve yayınlama adımlarını ver. Android, Xtream, oynatıcı ve ilgisiz eklentileri değiştirme. İndeksleri elle yazma.
-
-## 16. Belgenin kapsamı
-
-Bu rehber arşivdeki V30 README, SDK3.md, CHANNELS.md ve build.py üzerinden birleştirilmiştir. Eski V14/V16/V23 sürüm geçiş notları genel geliştirme sözleşmesinden ayrılmış, güncel mimari önceliklendirilmiştir. Örnek URL ve veriler sentetiktir. Canlı site erişimi, APK derlemesi ve cihaz oynatma davranışı bu doküman hazırlanırken test edilmemiştir.

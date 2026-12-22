@@ -99,6 +99,163 @@ class PluginTests(unittest.TestCase):
         self.assertEqual(common.path_of('https://dizibox.live/sample/?x=1',BASE),'/sample/?x=1')
         self.assertEqual(common.path_of('https://example.com/sample/',BASE),'')
 
+
+class Sdk4Context(FakeContext):
+    """Synthetic HTTP status and redirect fixtures. Never performs real HTTP."""
+    def get(self, url, **kw):
+        self.calls.append((url, kw))
+        data = self.pages[url]
+        if isinstance(data, Exception):
+            raise data
+        if isinstance(data, dict):
+            return SimpleNamespace(url=data.get("url", url), body=data.get("body", ""),
+                content_type="text/html", status_code=data.get("status", 200))
+        return SimpleNamespace(url=url, body=data, content_type="text/html", status_code=200)
+
+
+class DiziBoxSdk4Tests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        PluginTests.setUpClass()
+        cls.p = PluginTests.p
+
+    def item(self, **changes):
+        return dict({"tmdb_id": 111, "media_type": "tv", "title": "Örnek Dizi",
+                     "original_title": "Sample: Series", "year": 2025,
+                     "season": 2, "episode": 9, "is_anime": False, "language": "tr-TR"}, **changes)
+
+    def root(self, slug="sample-series", season=2, episode=9):
+        return BASE + f"/{slug}-{season}-sezon-{episode}-bolum-izle/"
+
+    def page(self, url, title="Sample: Series", season=2, episode=9, year=2025, extra=""):
+        return (f'<link rel="canonical" href="{url}"><h1>{title} {season}. Sezon {episode}. Bölüm</h1>'
+                + (f'<span data-series-year="{year}"></span>' if year is not None else "")
+                + extra + f'<div id="video-area"><iframe data-language="altyazı" src="{KING}"></iframe></div>')
+
+    def test_direct_original_title_one_request(self):
+        url = self.root()
+        ctx = Sdk4Context({url: self.page(url)})
+        rows = self.p.find_sources(ctx, self.item())
+        self.assertEqual([(r["extractor"], r["language"]) for r in rows], [("dbx", "tr-sub")])
+        self.assertEqual([u for u, _ in ctx.calls], [url])
+        self.assertNotIn("111", url)
+        self.assertFalse(any(call[1]["operation"] != "sources" for call in ctx.calls))
+
+    def test_original_missing_localized_title(self):
+        url = self.root("ornek-dizi")
+        ctx = Sdk4Context({self.root(): {"status": 404}, url: self.page(url, title="Örnek Dizi")})
+        self.assertEqual(len(self.p.find_sources(ctx, self.item())), 1)
+        self.assertEqual([u for u, _ in ctx.calls], [self.root(), url])
+
+    def test_wrong_year_then_versioned_slug(self):
+        direct = self.root()
+        year_url = self.root("sample-series-2025")
+        ctx = Sdk4Context({direct: self.page(direct, year=2019),
+            self.root("ornek-dizi"): {"status": 404}, year_url: self.page(year_url)})
+        self.assertEqual(len(self.p.find_sources(ctx, self.item())), 1)
+        self.assertEqual([u for u, _ in ctx.calls][-1], year_url)
+
+    def test_wrong_episode_redirect_rejected(self):
+        direct = self.root()
+        wrong = self.root(episode=8)
+        ctx = Sdk4Context({direct: {"url": wrong, "body": self.page(wrong, episode=8)}})
+        self.assertEqual(self.p.find_sources(ctx, self.item(title="Sample: Series", year=None)), [])
+        self.assertEqual(len(ctx.calls), 1)
+
+    def test_wrong_title_or_heading_rejected(self):
+        url = self.root()
+        for body in (self.page(url, title="Unrelated programme"), self.page(url, episode=8)):
+            ctx = Sdk4Context({url: body})
+            self.assertEqual(self.p.find_sources(ctx, self.item(title="Sample: Series", year=None)), [])
+
+    def test_wrong_canonical_rejected(self):
+        url = self.root()
+        ctx = Sdk4Context({url: self.page(self.root(episode=8))})
+        self.assertEqual(self.p.find_sources(ctx, self.item(title="Sample: Series", year=None)), [])
+
+    def test_soft404_without_episode_evidence(self):
+        url = self.root()
+        ctx = Sdk4Context({url: '<h1>Sayfa bulunamadı</h1><div id="video-area"><iframe src="'+KING+'"></iframe></div>'})
+        self.assertEqual(self.p.find_sources(ctx, self.item(title="Sample: Series", year=None)), [])
+
+    def test_network_failure_not_empty_result(self):
+        url = self.root()
+        ctx = Sdk4Context({url: {"status": 503}})
+        with self.assertRaises(ValueError):
+            self.p.find_sources(ctx, self.item(title="Sample: Series", year=None))
+
+    def test_movie_and_invalid_episode_skip_http(self):
+        ctx = Sdk4Context({})
+        for item in (self.item(media_type="movie"), self.item(episode=0), self.item(season=-1)):
+            self.assertEqual(self.p.find_sources(ctx, item), [])
+        self.assertEqual(ctx.calls, [])
+
+    def test_slug_unicode_title_and_punctuation(self):
+        self.assertEqual(self.p.catalogue_slug("  Dexter: Resurrection  "), "dexter-resurrection")
+        self.assertEqual(self.p.catalogue_slug("Emily in Paris"), "emily-in-paris")
+        self.assertEqual(self.p.catalogue_slug("Çukur: Işık & Öykü"), "cukur-isik-oyku")
+        self.assertEqual(self.p.catalogue_slug("The Handmaid’s Tale"), "the-handmaids-tale")
+        self.assertEqual(self.p.catalogue_slug("日本語 2"), "")
+
+    def test_alt_source_language_and_wrong_episode_option(self):
+        url = self.root()
+        # Known options are listed, not opened. A link to another episode is excluded.
+        options = (f'<select class="woca-linkpages-dd"><option selected>DBX Pro</option>'
+                   f'<option data-language="dublaj" value="{url}2/">Moly+</option>'
+                   f'<option value="{self.root(episode=8)}">Odnok</option></select>')
+        ctx = Sdk4Context({url: self.page(url, extra=options)})
+        rows = self.p.find_sources(ctx, self.item())
+        self.assertEqual({(r["extractor"], r["language"]) for r in rows}, {("dbx","tr-sub"), ("vidmoly","tr-dub")})
+        self.assertEqual(len(ctx.calls), 1)
+
+    def test_preferred_language_filters_before_resolve(self):
+        url = self.root()
+        options = (f'<select class="woca-linkpages-dd"><option data-language="tr-dub" value="{url}2/">Moly+</option>'
+                   f'<option data-language="en-sub" value="{url}3/">Odnok</option>'
+                   f'<option value="{url}4/">StreamWish</option></select>')
+        for choice, expected in (("tr-sub", "dbx"), ("tr-dub", "vidmoly")):
+            ctx = Sdk4Context({url: self.page(url, extra=options)})
+            rows = self.p.find_sources(ctx, self.item(preferred_language=choice))
+            self.assertEqual([(r["extractor"], r["language"]) for r in rows], [(expected, choice)])
+            self.assertEqual(len(ctx.calls), 1)
+
+    def test_missing_preferred_language_and_unknown_are_not_guessed(self):
+        url = self.root()
+        ctx = Sdk4Context({url: self.page(url)})
+        self.assertEqual(self.p.find_sources(ctx, self.item(preferred_language="tr-dub")), [])
+        self.assertEqual(len(ctx.calls), 1)
+        for label in ('', 'en-sub', 'english sub'):
+            ctx = Sdk4Context({url: self.page(url).replace('data-language="altyazı"', f'data-language="{label}"')})
+            self.assertEqual(self.p.find_sources(ctx, self.item()), [])
+
+    def test_canonical_alone_not_sufficient(self):
+        url = self.root()
+        ctx = Sdk4Context({url: f'<link rel="canonical" href="{url}"><div id="video-area"><iframe data-language="tr-sub" src="{KING}"></iframe></div>'})
+        self.assertEqual(self.p.find_sources(ctx, self.item(title="Sample: Series", year=None)), [])
+
+    def test_multiple_inline_same_language_have_distinct_keys(self):
+        url = self.root()
+        body = self.page(url).replace('</div>', '<iframe data-language="tr-sub" src="https://dbx.molystream.org/embed/alternative"></iframe></div>')
+        rows = self.p.find_sources(Sdk4Context({url: body}), self.item(preferred_language="tr-sub"))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(len({r["key"] for r in rows}), 2)
+
+    def test_invalid_preference_no_http(self):
+        ctx = Sdk4Context({})
+        with self.assertRaises(ValueError):
+            self.p.find_sources(ctx, self.item(preferred_language="dub"))
+        self.assertEqual(ctx.calls, [])
+
+    def test_duplicate_alternative_keys_are_stable(self):
+        url = self.root()
+        options = f'<select class="woca-linkpages-dd"><option data-language="tr-sub" value="{url}2/">Moly+</option><option data-language="tr-sub" value="{url}3/">Moly+</option></select>'
+        ctx = Sdk4Context({url: self.page(url, extra=options)})
+        rows = self.p.find_sources(ctx, self.item())
+        keys = [r["key"] for r in rows if r["extractor"] == "vidmoly"]
+        self.assertEqual(len(keys), 2)
+        self.assertEqual(len(set(keys)), 2)
+
+
 class BuildTests(unittest.TestCase):
     def test_function_driven_sections(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -118,6 +275,18 @@ class BuildTests(unittest.TestCase):
                 self.assertEqual((root/'repo.tsv').read_text().splitlines()[1].split('\t')[6], 'filmler')
                 source.write_text(metadata+mandatory+unrelated)
                 with self.assertRaises(ValueError): build.build()
+    def test_sdk4_catalogue_only_provider(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp); folder = root / "plugins"; folder.mkdir()
+            source = folder / "fixture.py"
+            source.write_text('ID="fixture"\nNAME="Fixture"\nVERSION=1\nTYPE="mixed"\nBASE_URL="https://example.com"\nPREVIOUS_HOSTS=()\nENABLED=True\n'
+                              'def find_sources(ctx, item): return []\n')
+            self.assertEqual(build.inspect_source(source)[1], ["diziler", "filmler", "animeler"])
+            with patch.object(build, "ROOT", root):
+                build.build()
+                self.assertTrue((root / "repo.tsv").read_text().startswith("ZEROIPTV-PYTHON-3\n"))
+                self.assertTrue((root / "packages/fixture-1.zip").is_file())
+
     def test_build_does_not_execute_plugin(self):
         with tempfile.TemporaryDirectory() as temp:
             source=Path(temp)/'sample.py'
