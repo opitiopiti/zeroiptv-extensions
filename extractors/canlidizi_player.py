@@ -6,7 +6,7 @@ from urllib.parse import urljoin, urlsplit
 ID = "canlidizi_player"
 VERSION = 1
 ENABLED = True
-CHANNEL = "beta"
+CHANNEL = "stable"
 
 _KEY_RE = re.compile(r"""var\s+_k\s*=\s*["']([^"']+)["']""")
 _DATA_RE = re.compile(r"""var\s+_d\s*=\s*["']([^"']+)["']""")
