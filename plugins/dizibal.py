@@ -1,11 +1,11 @@
 import re
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlencode, urljoin, urlparse
 
 from bs4 import BeautifulSoup
 
 ID = "dizibal"
 NAME = "DiziBal"
-VERSION = 1
+VERSION = 2
 TYPE = "series"
 BASE_URL = "https://dizibal.org"
 PREVIOUS_HOSTS = ()
@@ -26,19 +26,13 @@ _PAGE_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/158.0.0.0 Safari/537.36"
+        "Chrome/143.0.0.0 Safari/537.36"
     ),
     "Accept": (
-        "text/html,application/xhtml+xml,application/xml;"
-        "q=0.9,image/avif,image/webp,*/*;q=0.8"
+        "text/html,application/xhtml+xml,"
+        "application/xml;q=0.9,*/*;q=0.8"
     ),
     "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
-    "Sec-CH-UA": '"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"',
-    "Sec-CH-UA-Mobile": "?0",
-    "Sec-CH-UA-Platform": '"Windows"',
-    "Sec-Fetch-Dest": "document",
-    "Sec-Fetch-Mode": "navigate",
-    "Sec-Fetch-Site": "same-origin",
 }
 
 
@@ -104,7 +98,19 @@ def _is_player_iframe(url: str, page_host: str) -> bool:
         return False
     host = parsed.hostname.lower()
     full_lower = url.lower()
-    if any(skip in host for skip in ("google", "facebook", "twitter", "x.com", "instagram", "tiktok", "googletagmanager", "histats")):
+    if any(
+        skip in host
+        for skip in (
+            "google",
+            "facebook",
+            "twitter",
+            "x.com",
+            "instagram",
+            "tiktok",
+            "googletagmanager",
+            "histats",
+        )
+    ):
         return False
     if "pilavyerplay" in host or "s.php?s=" in full_lower:
         return True
@@ -113,11 +119,43 @@ def _is_player_iframe(url: str, page_host: str) -> bool:
     return any(tok in parsed.path.lower() for tok in ("/embed", "/player", "/video/"))
 
 
+def _extract_deferred_player_urls(soup: BeautifulSoup, page_url: str) -> list[str]:
+    urls: list[str] = []
+
+    for template in soup.select("template[data-tbx-defer]"):
+        # Bazı parser'larda template içeriği inner HTML yerine string/fragment olarak gelebilir
+        fragment_html = template.decode_contents()
+        frag_soup = BeautifulSoup(fragment_html, "html.parser")
+
+        player = frag_soup.select_one("[data-pv]")
+        script = frag_soup.select_one("script[src]")
+        if not player or not script:
+            continue
+
+        data_pv = (player.get("data-pv") or "").strip()
+        script_src = (script.get("src") or "").strip()
+        if not data_pv or not script_src:
+            continue
+
+        script_url = urljoin(page_url, script_src)
+        player_url = urljoin(script_url, "s.php") + "?" + urlencode({"s": data_pv})
+        if player_url not in urls:
+            urls.append(player_url)
+
+    return urls
+
+
 def _extract_iframe_urls(html: str, page_url: str) -> list[str]:
     page_host = (urlparse(page_url).hostname or "").lower()
     soup = BeautifulSoup(html, "html.parser")
     urls: list[str] = []
 
+    # 1. Öncelik: DiziBal'ın asıl oynatıcı yapısı (<template data-tbx-defer>)
+    for deferred_url in _extract_deferred_player_urls(soup, page_url):
+        if deferred_url not in urls:
+            urls.append(deferred_url)
+
+    # 2. Yedek: Doğrudan iframe / embed etiketleri
     for tag in soup.find_all(["iframe", "embed"]):
         for attr in ("src", "data-src", "data-lazy-src", "data-url"):
             raw = tag.get(attr)
@@ -127,6 +165,7 @@ def _extract_iframe_urls(html: str, page_url: str) -> list[str]:
             if _is_player_iframe(full, page_host) and full not in urls:
                 urls.append(full)
 
+    # 3. Son yedek: Regex ile gömülü oynatıcı URL'leri
     for match in _IFRAME_URL_RE.findall(html.replace("\\/", "/")):
         full = urljoin(page_url, match.strip())
         if _is_player_iframe(full, page_host) and full not in urls:
@@ -135,10 +174,9 @@ def _extract_iframe_urls(html: str, page_url: str) -> list[str]:
     return urls
 
 
-def _page_headers_for(host: str, referer: str) -> dict[str, str]:
+def _page_headers_for(referer: str) -> dict[str, str]:
     headers = dict(_PAGE_HEADERS)
     headers["Referer"] = referer
-    headers["Origin"] = host
     return headers
 
 
@@ -172,7 +210,7 @@ def find_sources(ctx, item):
             resp = ctx.get(
                 page_url,
                 referer=home_ref,
-                headers=_page_headers_for(host, home_ref),
+                headers=_page_headers_for(home_ref),
                 operation="sources",
                 raise_for_status=False,
             )
