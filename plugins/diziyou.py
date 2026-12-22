@@ -13,12 +13,16 @@ from bs4 import BeautifulSoup
 
 ID = "diziyou"
 NAME = "DiziYou"
-VERSION = 1
+VERSION = 2
 TYPE = "series"
 BASE_URL = "https://www.diziyou.love"
 PREVIOUS_HOSTS = ("diziyou.love",)
 ENABLED = True
 CHANNEL = "stable"
+
+EPISODE_PATTERNS = (
+    "/{slug}-{season}-sezon-{episode}-bolum/",
+)
 
 STORAGE = "https://storage.diziyou.love"
 SITE_HOSTS = {"www.diziyou.love", "diziyou.love"}
@@ -168,14 +172,29 @@ def find_sources(ctx, item):
         raise ValueError("DiziYou: geçersiz SDK4 yayın dili")
     year = item.get("year")
     year = year if type(year) is int and 1000 <= year <= 9999 else None
-    titles = list(dict.fromkeys(t for t in (
-        slug(item.get("original_title")), slug(item.get("title"))) if t))
+    raw_titles = [item.get("original_title"), item.get("title")]
+    extra_titles = item.get("title_candidates")
+    if isinstance(extra_titles, (list, tuple)):
+        raw_titles.extend(extra_titles[:32])
+    titles = list(dict.fromkeys(t for value in raw_titles if (t := slug(value))))
     if not titles:
         return []
     slugs = list(titles)
+    extra_slugs = item.get("slug_candidates")
+    if isinstance(extra_slugs, (list, tuple)):
+        slugs.extend(t for value in extra_slugs[:32] if (t := slug(value)))
     if year:
         slugs.extend(f"{t}-{year}" for t in titles if not t.endswith(f"-{year}"))
-    paths = [f"/{t}-{season}-sezon-{episode}-bolum/" for t in dict.fromkeys(slugs)]
+    local_paths = [pattern.format(slug=t, season=season, episode=episode)
+                   for t in dict.fromkeys(slugs) for pattern in EPISODE_PATTERNS]
+    allowed_paths = set(local_paths)
+    supplied = item.get("candidate_paths")
+    paths = []
+    if isinstance(supplied, (list, tuple)):
+        paths = [path for path in supplied[:192]
+                 if isinstance(path, str) and path in allowed_paths]
+    paths = list(dict.fromkeys(paths + local_paths))[:192]
+    expected_paths = set(paths)
     errors = []
     for path in paths:
         try:
@@ -191,7 +210,7 @@ def find_sources(ctx, item):
         if not page:
             continue
         doc = BeautifulSoup(r.body, "html.parser")
-        if not episode_identity(doc, page, set(paths), titles, season, episode, year):
+        if not episode_identity(doc, page, expected_paths, titles, season, episode, year):
             continue
         frame = doc.select_one("#diziyouPlayer[src]")
         frame_url = site_url(frame["src"], page) if frame else ""

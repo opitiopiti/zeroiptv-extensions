@@ -398,5 +398,44 @@ class AniarsivTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.p.resolve(ctx,'/bolum/../secret')
         self.assertFalse(ctx.calls)
 
+class DiziYouSdk4Tests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        fields = next(line.split("\t") for line in (ROOT / "repo.tsv").read_text().splitlines()[1:] if line.startswith("diziyou\t"))
+        path = ROOT / fields[7]
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == fields[8]
+        sys.path.insert(0, str(path))
+        cls.p = importlib.import_module(f"zeroext_diziyou_v{fields[1]}")
+
+    def item(self, **kw):
+        return dict(dict(media_type="tv", original_title="Sample", title="Ornek", season=2, episode=9), **kw)
+
+    def page(self, path, title="Sample", episode=9):
+        url = self.p.BASE_URL + path
+        return f'<link rel="canonical" href="{url}"><h1>{title} 2. Sezon {episode}. Bölüm</h1><iframe id="diziyouPlayer" src="/player/123.html"></iframe><div id="diziyouSelect"><button id="turkceAltyazili"></button></div>'
+
+    def test_android_candidate_priority(self):
+        path = "/alternate-2-sezon-9-bolum/"
+        url = self.p.BASE_URL + path
+        ctx = Sdk4Context({url: self.page(path, "Alternate")})
+        rows = self.p.find_sources(ctx, self.item(title_candidates=["Alternate"], slug_candidates=["alternate"], candidate_paths=[path]))
+        self.assertEqual([r["language"] for r in rows], ["tr-sub"])
+        self.assertEqual([u for u, _ in ctx.calls], [url])
+
+    def test_empty_or_invalid_candidates_fallback(self):
+        path = "/sample-2-sezon-9-bolum/"
+        url = self.p.BASE_URL + path
+        for candidates in (None, [], ["https://example.com/", "/sample-2-sezon-8-bolum/"]):
+            with self.subTest(candidates=candidates):
+                ctx = Sdk4Context({url: self.page(path)})
+                self.assertEqual(len(self.p.find_sources(ctx, self.item(candidate_paths=candidates))), 1)
+                self.assertEqual([u for u, _ in ctx.calls], [url])
+
+    def test_wrong_episode_rejected(self):
+        path = "/sample-2-sezon-9-bolum/"
+        ctx = Sdk4Context({self.p.BASE_URL + path: self.page(path, episode=8), self.p.BASE_URL + "/ornek-2-sezon-9-bolum/": {"status": 404}})
+        self.assertEqual(self.p.find_sources(ctx, self.item(candidate_paths=[path])), [])
+
+
 if __name__ == '__main__':
     unittest.main()
