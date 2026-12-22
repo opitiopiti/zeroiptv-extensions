@@ -5,7 +5,7 @@ from bs4 import BeautifulSoup
 
 ID = "canlidizi"
 NAME = "CanlıDizi"
-VERSION = 1
+VERSION = 2
 TYPE = "series"
 BASE_URL = "https://www.canlidizi14.org"
 PREVIOUS_HOSTS = ()
@@ -18,7 +18,9 @@ EPISODE_PATTERNS = (
     "/{slug}-{season}-sezon-{episode}-bolum-izle.html",
 )
 
-_PLAYER_PATH_RE = re.compile(r"/player/video/[A-Za-z0-9_-]+")
+_PLAYER_URL_RE = re.compile(
+    r"https?://(?:www\.)?hlszone\.com/video/[A-Za-z0-9_-]+|/player/video/[A-Za-z0-9_-]+"
+)
 
 
 def _resolve_target_languages(item: dict) -> list[str]:
@@ -74,6 +76,15 @@ def _build_episode_paths(item: dict) -> list[str]:
     return generated[:48]
 
 
+def _is_player_url(url: str) -> bool:
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    path = parsed.path
+    if "hlszone.com" in host and "/video/" in path:
+        return True
+    return "/player/video/" in path
+
+
 def _extract_player_urls(html: str, page_url: str) -> list[str]:
     soup = BeautifulSoup(html, "html.parser")
     urls = []
@@ -83,15 +94,22 @@ def _extract_player_urls(html: str, page_url: str) -> list[str]:
         if not src:
             continue
         full = urljoin(page_url, src.strip())
-        if _PLAYER_PATH_RE.search(urlparse(full).path) and full not in urls:
+        if _is_player_url(full) and full not in urls:
             urls.append(full)
 
-    for match in _PLAYER_PATH_RE.findall(html):
+    for match in _PLAYER_URL_RE.findall(html):
         full = urljoin(page_url, match)
-        if full not in urls:
+        if _is_player_url(full) and full not in urls:
             urls.append(full)
 
     return urls
+
+
+def _extractor_for_player_url(player_url: str) -> str:
+    host = (urlparse(player_url).hostname or "").lower()
+    if "hlszone" in host:
+        return "hlszone"
+    return "canlidizi_player"
 
 
 def find_sources(ctx, item):
@@ -105,7 +123,7 @@ def find_sources(ctx, item):
 
     hosts = [BASE_URL] + [f"https://{h}" for h in PREVIOUS_HOSTS if h]
     matched_page_url = None
-    matched_html = None
+    player_urls = []
 
     for host in hosts:
         for path in candidate_paths:
@@ -121,29 +139,29 @@ def find_sources(ctx, item):
             if resp.status_code != 200:
                 raise ValueError(f"Bölüm sayfası HTTP {resp.status_code}")
 
-            player_urls = _extract_player_urls(resp.text, resp.url)
-            if player_urls:
+            found = _extract_player_urls(resp.text, resp.url)
+            if found:
                 matched_page_url = resp.url
-                matched_html = resp.text
+                player_urls = found
                 break
         if matched_page_url:
             break
 
-    if not matched_page_url or not matched_html:
+    if not matched_page_url or not player_urls:
         return []
 
-    player_urls = _extract_player_urls(matched_html, matched_page_url)
     sources = []
 
     for idx, player_url in enumerate(player_urls):
+        extractor_id = _extractor_for_player_url(player_url)
         path_id = urlparse(player_url).path.rstrip("/").split("/")[-1] or str(idx)
         for lang in target_languages:
             sources.append({
-                "name": f"CanlıDizi #{idx + 1}",
-                "extractor": "canlidizi_player",
+                "name": f"CanlıDizi ({extractor_id}) #{idx + 1}",
+                "extractor": extractor_id,
                 "url": player_url,
                 "language": lang,
-                "key": f"canlidizi:{lang}:{path_id}",
+                "key": f"canlidizi:{extractor_id}:{lang}:{path_id}",
                 "referer": matched_page_url,
             })
 
