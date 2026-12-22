@@ -4,39 +4,25 @@ from urllib.parse import parse_qs, urljoin, urlparse
 
 ID = "dizisol"
 NAME = "DiziSol"
-VERSION = 3
+VERSION = 1
 TYPE = "series"
 BASE_URL = "https://dizisol.com"
 PREVIOUS_HOSTS = ()
 ENABLED = True
-CHANNEL = "beta"
+CHANNEL = "stable"
 
 PROVIDER_MAP = {
-    "vidmixi": {"extractor": "vidmixi", "priority": 1},
-    "dosyaload": {"extractor": "dosyaload", "priority": 2},
-    "imagestoo": {"extractor": "imagestoo", "priority": 3},
-    "hdplayersystem": {"extractor": "hdplayersystem", "priority": 4},
-    "hlsmoly": {"extractor": "hdplayersystem", "priority": 4},
-    "canlidizi": {"extractor": "hlszone", "priority": 5},
-    "hlszone": {"extractor": "hlszone", "priority": 5},
-    "cortina": {"extractor": "cortinaeaccoladed", "priority": 6},
-    "cortinaeaccoladed": {"extractor": "cortinaeaccoladed", "priority": 6},
-    "dizipod": {"extractor": "dizipod", "priority": 7},
-    "diziyou": {"extractor": "diziyou", "priority": 9},
-}
-
-EMBED_TEMPLATES = {
-    "dosyaload": "https://www.dosyaload.com/video/{id}",
-    "vidmixi": "https://vidmixi.com/embed/{id}",
-    "imagestoo": "https://imagestoo.com/embed/{id}",
-    "hdplayersystem": "https://hdplayersystem.com/video/{id}",
-    "hlsmoly": "https://hlsmoly.com/video/{id}",
-    "canlidizi": "https://hlszone.com/video/{id}",
-    "hlszone": "https://hlszone.com/video/{id}",
-    "cortina": "https://cortinaeaccoladed.com/embed-{id}.html",
-    "cortinaeaccoladed": "https://cortinaeaccoladed.com/embed-{id}.html",
-    "dizipod": "https://dizipod.com/embed/{id}.mp4",
-    "videoplays": "https://videoplays.net/player.html?video={id}",
+    'vidmixi': {'extractor': 'vidmixi', 'priority': 1, 'template': 'https://vidmixi.com/embed/{id}', 'patterns': ('/embed/([A-Za-z0-9_-]+)', '/video/([A-Za-z0-9_-]+)')},
+    'dosyaload': {'extractor': 'dosyaload', 'priority': 2, 'template': 'https://www.dosyaload.com/video/{id}', 'patterns': ('/video/([A-Za-z0-9_-]+)', '/embed/([A-Za-z0-9_-]+)')},
+    'imagestoo': {'extractor': 'imagestoo', 'priority': 3, 'template': 'https://imagestoo.com/embed/{id}', 'patterns': ('/embed/([A-Za-z0-9_-]+)',)},
+    'hdplayersystem': {'extractor': 'hdplayersystem', 'priority': 4, 'template': 'https://hdplayersystem.com/video/{id}', 'patterns': ('/video/([A-Za-z0-9_-]+)', '/embed/([A-Za-z0-9_-]+)')},
+    'hlsmoly': {'extractor': 'hdplayersystem', 'priority': 4, 'template': 'https://hlsmoly.com/video/{id}', 'patterns': ('/video/([A-Za-z0-9_-]+)', '/embed/([A-Za-z0-9_-]+)')},
+    'canlidizi': {'extractor': 'hlszone', 'priority': 5, 'template': 'https://hlszone.com/video/{id}', 'patterns': ('/video/([A-Za-z0-9_-]+)',)},
+    'hlszone': {'extractor': 'hlszone', 'priority': 5, 'template': 'https://hlszone.com/video/{id}', 'patterns': ('/video/([A-Za-z0-9_-]+)',)},
+    'cortina': {'extractor': 'cortinaeaccoladed', 'priority': 6, 'template': 'https://cortinaeaccoladed.com/embed-{id}.html', 'patterns': ('/embed-([A-Za-z0-9_-]+)\.html',)},
+    'cortinaeaccoladed': {'extractor': 'cortinaeaccoladed', 'priority': 6, 'template': 'https://cortinaeaccoladed.com/embed-{id}.html', 'patterns': ('/embed-([A-Za-z0-9_-]+)\.html',)},
+    'dizipod': {'extractor': 'dizipod', 'priority': 7, 'template': 'https://dizipod.com/embed/{id}.mp4', 'patterns': ('/embed/([A-Za-z0-9_-]+)(?:\.mp4)?',)},
+    'diziyou': {'extractor': 'diziyou', 'priority': 9, 'template': None, 'patterns': ('/player/([A-Za-z0-9_-]+)\.html',)},
 }
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -87,12 +73,14 @@ def _is_valid_https_url(url) -> bool:
 
 def _subtitle_mime(url: str) -> str:
     path = urlparse(url).path.lower()
-    if path.endswith(".srt"):
+    if path.endswith(".srt") or path.rstrip("/").endswith("/srt"):
         return "application/x-subrip"
-    return "text/vtt"
+    if path.endswith(".vtt") or path.rstrip("/").endswith("/vtt"):
+        return "text/vtt"
+    return None
 
 
-def _extract_verified_subtitles(entry: dict) -> list[dict]:
+def _extract_declared_subtitles(entry: dict) -> list[dict]:
     tracks = []
     seen = set()
     candidates = (
@@ -106,12 +94,15 @@ def _extract_verified_subtitles(entry: dict) -> list[dict]:
         url = html.unescape(raw_url.strip())
         if not _is_valid_https_url(url) or url in seen:
             continue
+        mime = _subtitle_mime(url)
+        if mime is None:
+            continue
         seen.add(url)
         tracks.append({
             "url": url,
             "language": lang,
             "label": label,
-            "mimeType": _subtitle_mime(url),
+            "mimeType": mime,
         })
     return tracks
 
@@ -120,22 +111,8 @@ def _extract_id_from_url(url: str, provider: str | None) -> str | None:
     parsed = urlparse(url)
     path = parsed.path or ""
 
-    patterns_by_provider = {
-        "dosyaload": (r"/video/([A-Za-z0-9_-]+)", r"/embed/([A-Za-z0-9_-]+)"),
-        "vidmixi": (r"/embed/([A-Za-z0-9_-]+)", r"/video/([A-Za-z0-9_-]+)"),
-        "imagestoo": (r"/embed/([A-Za-z0-9_-]+)",),
-        "hdplayersystem": (r"/video/([A-Za-z0-9_-]+)", r"/embed/([A-Za-z0-9_-]+)"),
-        "hlsmoly": (r"/video/([A-Za-z0-9_-]+)", r"/embed/([A-Za-z0-9_-]+)"),
-        "canlidizi": (r"/video/([A-Za-z0-9_-]+)",),
-        "hlszone": (r"/video/([A-Za-z0-9_-]+)",),
-        "cortina": (r"/embed-([A-Za-z0-9_-]+)\.html",),
-        "cortinaeaccoladed": (r"/embed-([A-Za-z0-9_-]+)\.html",),
-        "dizipod": (r"/embed/([A-Za-z0-9_-]+)(?:\.mp4)?",),
-        "diziyou": (r"/player/([A-Za-z0-9_-]+)\.html",),
-        "rapidrame": (r"/rplayer/([A-Za-z0-9_-]+)",),
-    }
 
-    for pat in patterns_by_provider.get(provider or "", ()):
+    for pat in PROVIDER_MAP.get(provider or "", {}).get("patterns", ()):
         m = re.search(pat, path, re.IGNORECASE)
         if m:
             return m.group(1)
@@ -160,7 +137,7 @@ def _parse_source_entry(raw_source: str, explicit_provider: str | None = None):
     source_id = None
     tail_url = None
 
-    match = _PREFIX_RE.match(raw)
+    match = None if _is_valid_https_url(raw) else _PREFIX_RE.match(raw)
     if match:
         prefix = match.group(1).strip().lower()
         cand_id = match.group(2).strip()
@@ -187,14 +164,14 @@ def _parse_source_entry(raw_source: str, explicit_provider: str | None = None):
         source_id = _extract_id_from_url(tail_url, provider)
 
     # 1. Sağlayıcıya özel embed şablonu (özellikle dosyaload -> /video/<id>)
-    template = EMBED_TEMPLATES.get(provider)
+    template = PROVIDER_MAP[provider].get("template")
     if template and source_id and _ID_RE.fullmatch(source_id):
         target_url = template.format(id=source_id)
         if _is_valid_https_url(target_url):
             return provider, source_id, target_url
 
     # 2. Şablon yoksa veya ID çıkarılamadıysa doğrulanmış tail/doğrudan URL
-    if tail_url and _is_valid_https_url(tail_url):
+    if tail_url and _is_valid_https_url(tail_url) and not template:
         return provider, source_id, tail_url
 
     return None, None, None
@@ -276,8 +253,7 @@ def _collect_candidates(rows: list[dict], tmdb_id: int, season: int, episode: in
                 continue
             seen.add(dedup_key)
 
-            subtitles = _extract_verified_subtitles(entry) or _extract_verified_subtitles(row)
-            has_tr_sub = any(t["language"] == "tr" for t in subtitles)
+            subtitles = _extract_declared_subtitles(entry)
 
             candidates.append({
                 "provider": provider,
@@ -286,7 +262,6 @@ def _collect_candidates(rows: list[dict], tmdb_id: int, season: int, episode: in
                 "api_priority": api_priority,
                 "key_tail": str(key_tail),
                 "url": target_url,
-                "has_tr_sub": has_tr_sub,
                 "subtitles": subtitles,
             })
 
@@ -331,20 +306,7 @@ def find_sources(ctx, item):
         extractor = cand["extractor"]
         key_tail = cand["key_tail"]
 
-        languages_for_cand = []
         for lang in target_languages:
-            if (
-                lang == "tr-sub"
-                and not cand["has_tr_sub"]
-                and item.get("preferred_language") is None
-            ):
-                continue
-            languages_for_cand.append(lang)
-
-        if not languages_for_cand:
-            languages_for_cand = list(target_languages)
-
-        for lang in languages_for_cand:
             sources.append({
                 "name": f"DiziSol ({provider})",
                 "extractor": extractor,
@@ -352,7 +314,7 @@ def find_sources(ctx, item):
                 "language": lang,
                 "key": f"dizisol:{tmdb_id}:{season}:{episode}:{provider}:{key_tail}:{lang}",
                 "referer": matched_host + "/",
-                "verified_subtitles": cand["subtitles"],
+                "declared_subtitles": cand["subtitles"],
             })
 
     return sources[:100]
@@ -363,12 +325,12 @@ def resolve_source(ctx, source):
     if not isinstance(media, dict):
         return media
 
-    verified = [
-        t for t in (source.get("verified_subtitles") or [])
+    declared = [
+        t for t in (source.get("declared_subtitles") or [])
         if isinstance(t, dict) and _is_valid_https_url(t.get("url"))
     ]
-    if verified:
-        merged = list(media.get("subtitles") or []) + verified
+    if declared:
+        merged = declared + list(media.get("subtitles") or [])
         media["subtitles"] = list(
             {t["url"]: t for t in merged if isinstance(t, dict) and t.get("url")}.values()
         )[:50]
