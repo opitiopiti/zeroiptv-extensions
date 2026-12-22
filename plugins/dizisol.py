@@ -4,7 +4,7 @@ from urllib.parse import parse_qs, urljoin, urlparse
 
 ID = "dizisol"
 NAME = "DiziSol"
-VERSION = 1
+VERSION = 2
 TYPE = "series"
 BASE_URL = "https://dizisol.com"
 PREVIOUS_HOSTS = ()
@@ -19,10 +19,10 @@ PROVIDER_MAP = {
     'hlsmoly': {'extractor': 'hdplayersystem', 'priority': 4, 'template': 'https://hlsmoly.com/video/{id}', 'patterns': ('/video/([A-Za-z0-9_-]+)', '/embed/([A-Za-z0-9_-]+)')},
     'canlidizi': {'extractor': 'hlszone', 'priority': 5, 'template': 'https://hlszone.com/video/{id}', 'patterns': ('/video/([A-Za-z0-9_-]+)',)},
     'hlszone': {'extractor': 'hlszone', 'priority': 5, 'template': 'https://hlszone.com/video/{id}', 'patterns': ('/video/([A-Za-z0-9_-]+)',)},
-    'cortina': {'extractor': 'cortinaeaccoladed', 'priority': 6, 'template': 'https://cortinaeaccoladed.com/embed-{id}.html', 'patterns': ('/embed-([A-Za-z0-9_-]+)\.html',)},
-    'cortinaeaccoladed': {'extractor': 'cortinaeaccoladed', 'priority': 6, 'template': 'https://cortinaeaccoladed.com/embed-{id}.html', 'patterns': ('/embed-([A-Za-z0-9_-]+)\.html',)},
-    'dizipod': {'extractor': 'dizipod', 'priority': 7, 'template': 'https://dizipod.com/embed/{id}.mp4', 'patterns': ('/embed/([A-Za-z0-9_-]+)(?:\.mp4)?',)},
-    'diziyou': {'extractor': 'diziyou', 'priority': 9, 'template': None, 'patterns': ('/player/([A-Za-z0-9_-]+)\.html',)},
+    'cortina': {'extractor': 'cortinaeaccoladed', 'priority': 6, 'template': 'https://cortinaeaccoladed.com/embed-{id}.html', 'patterns': (r'/embed-([A-Za-z0-9_-]+)\.html',)},
+    'cortinaeaccoladed': {'extractor': 'cortinaeaccoladed', 'priority': 6, 'template': 'https://cortinaeaccoladed.com/embed-{id}.html', 'patterns': (r'/embed-([A-Za-z0-9_-]+)\.html',)},
+    'dizipod': {'extractor': 'dizipod', 'priority': 7, 'template': 'https://dizipod.com/embed/{id}.mp4', 'patterns': (r'/embed/([A-Za-z0-9_-]+)(?:\.mp4)?',)},
+    'diziyou': {'extractor': 'diziyou', 'priority': 9, 'template': None, 'patterns': (r'/player/([A-Za-z0-9_-]+)\.html',)},
 }
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
