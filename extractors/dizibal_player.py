@@ -5,7 +5,7 @@ from urllib.parse import urljoin, urlsplit
 ID = "dizibal_player"
 VERSION = 1
 ENABLED = True
-CHANNEL = "beta"
+CHANNEL = "stable"
 
 _PLAYER_RE = re.compile(r"window\s*\.\s*__PLAYER__\s*=\s*")
 
