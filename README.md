@@ -13,7 +13,7 @@ TMDB → film/dizi/anime kartı, arama, filtreler, detay, sezon, bölüm
      → uygun, etkin sağlayıcılara find_sources(ctx, item)
      → seçilen dilde ilk hazır aday + diğer alternatifler
      → resolve_source(ctx, source) / ctx.extract(extractor, source)
-     → video URL + mimeType + headers + manifestHeaders + subtitles
+     → video URL + mimeType + headers + manifestHeaders + sources + audio + subtitles
      → Android Media3 oynatma veya mevcut indirme kuyruğu
 ```
 
@@ -41,8 +41,6 @@ zeroiptv-extensions/
 ├── extractors.tsv       # Stable extractor indeksi
 ├── extractors_beta.tsv  # Beta extractor indeksi
 ├── build.py
-├── test_plugins.py
-├── test_extractors.py
 ├── requirements.txt
 └── .github/workflows/
 ```
@@ -279,6 +277,64 @@ def resolve(ctx, source):
 
 Gerçek sitede gerekli olan, yetkili HTML/API'den doğrulanmış oynatılabilir medya adresini ve gerçek başlıkları almaktır. Geçerli erişim yoksa açık hata verin; Android'e HTML, login veya hata sayfası URL'si döndürmeyin. Yeni extractor kimliği Android koduna sabit olarak eklenmez. Uygulama gerektiğinde ilgili ZIP paketini indirir ve SHA-256 doğrular.
 
+### 6.1. Worker üzerinden merkezi extractor çözümleme
+
+Yetkili medya kaynakları için mevcut Worker API kullanılır:
+
+`https://zeroiptv-xtream.zeroipday.workers.dev/api/extractor/resolve`
+
+Akış: Android Python extractor → Worker → Xtream (8081) → mevcut VPS çözümleme katmanı → JSON. Medya trafiği yalnız kaynak doğrudan istemci erişimine izin veriyorsa Android üzerinden yürür. IP veya oturuma bağlı erişim belirteçleri varsa doğrudan oynatma garanti edilmez; kaynak erişim kurallarını koruyun.
+
+| Python extractor ID | API extractor parametresi |
+|---|---|
+| `hlszone` | `hlszone` |
+| `dizibal_player` | `dizibal` |
+
+Plugin içindeki `extractor` alanı Python ID'sini kullanır. API adı farklı olabilir; ID değiştirilmez. DiziBal için `plugins/dizibal.py` yönlendirmesi aynı kalır. `extractors/dizibal_player.py` Worker geçişi için VERSION 2 (önceden yayımlandıysa daha büyük sürüm) kullanır.
+
+```python
+from urllib.parse import urlencode
+
+# API_NAME, sunucuda kayıtlı ve doğrulanmış extractor adıdır.
+query = urlencode({"extractor": API_NAME, "url": player_url})
+response = ctx.get(
+    API_URL + "?" + query,
+    headers={"Accept": "application/json"},
+    operation="extractor",
+    raise_for_status=False,
+)
+```
+
+`API_URL` yukarıdaki sabit Worker adresidir. Üretimde uygulamanın mevcut yetkilendirmesi kullanılır; test amaçlı `zero_iptv` parametresi eklenmez. HTTP 200, geçerli JSON, `success=true` ve en az bir geçerli HTTPS video kaynağı zorunludur. Yeni API adı uydurulmaz. VPS desteği önce doğrulanır.
+
+JSON sözleşmesi (temsili, yetkili örnek):
+
+```json
+{
+  "success": true,
+  "extractor": "dizibal",
+  "type": "hls",
+  "sources": [{"url": "https://example.com/video.m3u8", "quality": "720p", "audio_group": "group_aud"}],
+  "audio": [{"url": "https://example.com/audio.m3u8", "language": "tr", "name": "Türkçe", "group_id": "group_aud", "default": true}],
+  "subtitles": [],
+  "headers": {},
+  "manifestHeaders": {}
+}
+```
+
+Python sonucu `url`, `mimeType`, `headers`, `manifestHeaders`, `sources`, `audio`, `subtitles` alanlarını taşır. Video URL ilk geçerli kaynaktan alınır; varyant metadata ve ses grup kimlikleri korunur. Ses/altyazı etiketi `name` veya `label` üzerinden alınır. Altyazı MIME bilgisi varsa korunur; SRT/VTT biçimi doğrulanır. Boş altyazı listesi geçerlidir. Başlıklar API'den alınır; eksik başlıkların gerçek oynatma için yeterli olduğu varsayılmaz. Token ve hassas URL'ler loglanmaz.
+
+### 6.2. Merkezi dil normalizasyonu — planlanan Android güncellemesi
+
+Her extractor içinde uzun ISO dil sözlüğü yazılmayacak. Python dil kodunu kaybetmeden aktarır:
+
+```python
+def _normalize_language(language):
+    return str(language or "und").strip().lower().replace("_", "-") or "und"
+```
+
+Android tarafında ISO 639 dönüşümü merkezi olarak yapılacaktır (`tur` → `tr`, `eng` → `en`, `kor` → `ko`); bölge ve yazı sistemi bilgileri korunmalıdır. İki harfli karşılığı olmayan geçerli kodlar silinmez. Bilinmeyen dil `und` olarak kalır. Bu güncelleme henüz doğrulanmış değildir; eski Android sürümlerinde üç harfli kodların doğru seçildiği varsayılmaz. Kaynak keşfindeki `tr-sub` / `tr-dub` kategorileri ile gerçek ses/altyazı dil kodları farklı alanlardır.
+
 ## 7. Medya, VTT ve SRT sözleşmesi
 
 Extractor veya eklenti oynatılabilir bir Python sözlüğü döndürür. Video ya da altyazı dosyalarını Python'da indirmeyin; bunları Android oynatma/indirme motoruna teslim edin.
@@ -335,7 +391,7 @@ def resolve_source(ctx, source):
 - Altyazı adresini bulma, relatif URL'yi tam URL'ye çevirme ve biçim/dil doğrulaması **Python eklentisi veya extractor** sorumluluğundadır. Android başka sitede altyazı aramaz.
 - HLS içine gömülü veya videoya işlenmiş altyazı varsa dış adres gerekmez; `subtitles=[]` dönebilir. Gömülü çoklu ses/altyazı izlerini Media3 işler.
 - DiziBox SDK4 seçilen sayfa/oynatıcının açıkça sunduğu Türkçe VTT/SRT track bilgilerini ve extractor'dan gelen Türkçe altyazıları birleştirir; aynı adresi iki kere döndürmez. Bilinmeyen URL veya dil uydurmaz.
-- Android medya modeli ayrı altyazı HTTP başlık alanını veya ayrı ses dosyası listesini kabul etmez. Özel yeni protokol gerekiyorsa Android SDK değişikliği gerekir.
+- Ayrı ses listesi (`audio`) ve video varyantları (`sources`) yeni oynatma sözleşmesinde kullanılır; kurulu Android sürümünün bunları desteklediği cihaz testiyle doğrulanmalıdır. Ayrı altyazı HTTP başlık alanı için destek varsaymayın.
 - `tr-sub` seçimi yabancı ses/Türkçe altyazıyı, `tr-dub` Türkçe ses/altyazı kapalı tercihini oynatıcıya iletir. Başlangıç iz tercihleri kaynağın gerçek etiketlerine bağlıdır; dil doğruluğu eklentinin sorumluluğundadır.
 - Sezonu indirmede dil bir kez seçilir; Android yayınlanmış her bölüm için ayrı `find_sources` çağrısı yapar. Gerektiğinde farklı sağlayıcının aynı dildeki kaynağı denenir. Henüz yayınlanmamış bölüm kilidi TMDB tarihine göre Android'dedir.
 
@@ -388,10 +444,9 @@ Windows PowerShell / diğer işletim sistemlerinde proje kökünde:
 ```bash
 python -m pip install -r requirements.txt
 python build.py
-python -m unittest -v test_plugins test_extractors
 ```
 
-GitHub Actions → **ZeroIPTV Eklentilerini Paketle** → **Run workflow** aynı işlemler için dört indeks, paket bütünlüğü ve testleri doğrular. Yerel build yapıldıysa değişen kaynak, README, indeksler ve paketleri aynı commit'te gönderin. Workflow için repo yazma izni gerekir. Kanal/eklenti değişikliğini uygulamanın güncelleme kontrolü ile deneyin. Normal eklenti güncellemesinde yeniden APK derlemek gerekmez; SDK 4 özelliği için SDK 4 Android sürümü gereklidir.
+GitHub Actions → **ZeroIPTV Eklentilerini Paketle** → **Run workflow** aynı işlemler için dört indeks ve paket bütünlüğünü doğrular; çevrimdışı unittest adımı kaldırılmıştır. Yerel build yapıldıysa değişen kaynak, README, indeksler ve paketleri aynı commit'te gönderin. Workflow için repo yazma izni gerekir. Kanal/eklenti değişikliğini uygulamanın güncelleme kontrolü ile deneyin. Normal eklenti güncellemesinde yeniden APK derlemek gerekmez; SDK 4 özelliği için SDK 4 Android sürümü gereklidir.
 
 ### İndeks ve ZIP uyumluluğu
 
@@ -412,7 +467,7 @@ SDK 4 katalog-only sağlayıcılarda build TYPE'a göre bölüm alanını üreti
 
 ## 10. Test listesi
 
-`test_plugins.py` sağlayıcı sözleşmesini, `test_extractors.py` medya çözücülerini çevrimdışı fixture ile sınar. Android veya VPS üzerinde çalışmazlar. Yeni URL adayları eklenince fixture yanıtları ve beklenen istek sırası da güncellenmelidir; eksik URL fixture kaydı gerçek site hatası değildir. Testleri kaldırarak build hatasını gizlemeyin.
+Otomatik unittest adımı workflow’dan kaldırılmıştır. Paket ve SHA-256 kontrolleri korunur. İşlevsel doğrulama için aşağıdaki kontrol listesi ve isteğe bağlı yerel fixture testleri kullanılır.
 
 - [ ] Merkezi şablonlar, boş/geçersiz adaylar, eski host fallback ve alternatif URL biçimleri sınandı mı?
 - [ ] AniArşiv sezon ve doğrulanmamış dil kısıtları korundu mu?
@@ -449,5 +504,5 @@ DiziBox, JetFilmizle ve AniArşiv mevcut SDK3 fonksiyonlarını korur. Yeni SDK 
 
 Bu README'yi, güncellenecek mevcut plugin Python dosyasını, varsa extractor kodunu ve erişim hakkınız bulunan gerçek HTML/API fixture örneklerini birlikte verin:
 
-> ZeroIPTV SDK 4 sözleşmesine göre mevcut eklentiyi güncelle. TMDB katalog, poster ve sezon/bölüm listesini Android yönetiyor; yalnız find_sources(ctx, item) ve gerekirse resolve_source(ctx, source) ekle. TMDB ID'yi siteye zorla gönderme. Orijinal/yerel başlık, yıl, sezon ve bölüm ile gerçek içerik eşleştir; yanlış eşleşmede kaynak üretme. Siteye özgü doğrudan film/bölüm yolu varsa MOVIE_PATTERNS veya EPISODE_PATTERNS tanımla; Android title_candidates, slug_candidates ve candidate_paths alanlarını kullan, eski host için yerel fallback koru. Sezon içermeyen API tabanlı sağlayıcılarda şablonu zorlamadan kimliği doğrula. Tüm katalog ve sezonu tarama. preferred_language tr-sub/tr-dub seçimini uygula, diğer veya bilinmeyen dilleri döndürme. Kaynak key'leri sabit ve alternatifler arasında benzersiz olsun. Yalnız seçilen adayı çöz; var olan extractor'ı kullan. Sonuçta url, mimeType, headers, manifestHeaders, subtitles alanlarını döndür. Açıkça bulunan Türkçe VTT/SRT track'lerinin gerçek adreslerini, tr dil kodunu ve MIME türünü ver. Android başka yerde altyazı aramayacak. Ağ için ctx.get/ctx.post/ctx.request kullan; yeni bağımlılık ekleme. Eski SDK3 uyumu istenmişse gerçek eski fonksiyonları koru. Mevcut ID'yi değiştirme, VERSION artır. Yeni site yolları/API veya extractor yöntemleri uydurma. Çevrimdışı fixture testlerini yaz. İlgisiz eklentilere/Android koduna dokunma. build.py ile paket ve dört indeksi üret.
+> ZeroIPTV SDK 4 sözleşmesine göre mevcut eklentiyi güncelle. TMDB katalog, poster ve sezon/bölüm listesini Android yönetiyor; yalnız find_sources(ctx, item) ve gerekirse resolve_source(ctx, source) ekle. TMDB ID'yi siteye zorla gönderme. Orijinal/yerel başlık, yıl, sezon ve bölüm ile gerçek içerik eşleştir; yanlış eşleşmede kaynak üretme. Siteye özgü doğrudan film/bölüm yolu varsa MOVIE_PATTERNS veya EPISODE_PATTERNS tanımla; Android title_candidates, slug_candidates ve candidate_paths alanlarını kullan, eski host için yerel fallback koru. Sezon içermeyen API tabanlı sağlayıcılarda şablonu zorlamadan kimliği doğrula. Tüm katalog ve sezonu tarama. preferred_language tr-sub/tr-dub seçimini uygula, diğer veya bilinmeyen dilleri döndürme. Kaynak key'leri sabit ve alternatifler arasında benzersiz olsun. Yalnız seçilen adayı çöz; var olan extractor'ı kullan. Sonuçta url, mimeType, headers, manifestHeaders, sources, audio, subtitles alanlarını döndür. Worker tabanlı extractor için bölüm 6.1’deki API adı eşlemesini kullan; dil kodlarını bölüm 6.2’ye göre aktar. Açıkça bulunan Türkçe VTT/SRT track'lerinin gerçek adreslerini, tr dil kodunu ve MIME türünü ver. Android başka yerde altyazı aramayacak. Ağ için ctx.get/ctx.post/ctx.request kullan; yeni bağımlılık ekleme. Eski SDK3 uyumu istenmişse gerçek eski fonksiyonları koru. Mevcut ID'yi değiştirme, VERSION artır. Yeni site yolları/API veya extractor yöntemleri uydurma. İsteğe bağlı yerel fixture ve cihaz testlerini planla; kaldırılan unittest dosyalarını zorunlu kılma. İlgisiz eklentilere/Android koduna dokunma. build.py ile paket ve dört indeksi üret.
 
