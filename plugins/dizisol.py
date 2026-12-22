@@ -4,7 +4,7 @@ from urllib.parse import parse_qs, urljoin, urlparse
 
 ID = "dizisol"
 NAME = "DiziSol"
-VERSION = 2
+VERSION = 3
 TYPE = "series"
 BASE_URL = "https://dizisol.com"
 PREVIOUS_HOSTS = ()
@@ -13,14 +13,14 @@ CHANNEL = "stable"
 
 PROVIDER_MAP = {
     'vidmixi': {'extractor': 'vidmixi', 'priority': 1, 'template': 'https://vidmixi.com/embed/{id}', 'patterns': ('/embed/([A-Za-z0-9_-]+)', '/video/([A-Za-z0-9_-]+)')},
-    'dosyaload': {'extractor': 'dosyaload', 'priority': 2, 'template': 'https://www.dosyaload.com/video/{id}', 'patterns': ('/video/([A-Za-z0-9_-]+)', '/embed/([A-Za-z0-9_-]+)')},
-    'imagestoo': {'extractor': 'imagestoo', 'priority': 3, 'template': 'https://imagestoo.com/embed/{id}', 'patterns': ('/embed/([A-Za-z0-9_-]+)',)},
-    'hdplayersystem': {'extractor': 'hdplayersystem', 'priority': 4, 'template': 'https://hdplayersystem.com/video/{id}', 'patterns': ('/video/([A-Za-z0-9_-]+)', '/embed/([A-Za-z0-9_-]+)')},
+    'dosyaload': {'extractor': 'dosyaload', 'priority': 2, 'template': 'https://www.dosyaload.com/embed/{id}', 'patterns': ('/video/([A-Za-z0-9_-]+)', '/embed/([A-Za-z0-9_-]+)')},
+    'imagestoo': {'extractor': 'imagestoo', 'priority': 3, 'template': 'https://imagestoo.com/video/{id}', 'patterns': ('/embed/([A-Za-z0-9_-]+)',)},
+    'hdplayersystem': {'extractor': 'hdplayersystem', 'priority': 4, 'template': 'https://hlsmoly.com/video/{id}', 'patterns': ('/video/([A-Za-z0-9_-]+)', '/embed/([A-Za-z0-9_-]+)')},
     'hlsmoly': {'extractor': 'hdplayersystem', 'priority': 4, 'template': 'https://hlsmoly.com/video/{id}', 'patterns': ('/video/([A-Za-z0-9_-]+)', '/embed/([A-Za-z0-9_-]+)')},
     'canlidizi': {'extractor': 'hlszone', 'priority': 5, 'template': 'https://hlszone.com/video/{id}', 'patterns': ('/video/([A-Za-z0-9_-]+)',)},
     'hlszone': {'extractor': 'hlszone', 'priority': 5, 'template': 'https://hlszone.com/video/{id}', 'patterns': ('/video/([A-Za-z0-9_-]+)',)},
-    'cortina': {'extractor': 'cortinaeaccoladed', 'priority': 6, 'template': 'https://cortinaeaccoladed.com/embed-{id}.html', 'patterns': (r'/embed-([A-Za-z0-9_-]+)\.html',)},
-    'cortinaeaccoladed': {'extractor': 'cortinaeaccoladed', 'priority': 6, 'template': 'https://cortinaeaccoladed.com/embed-{id}.html', 'patterns': (r'/embed-([A-Za-z0-9_-]+)\.html',)},
+    'cortina': {'extractor': 'cortinaeaccoladed', 'priority': 6, 'template': 'https://formationfeed.net/embed-{id}.html', 'patterns': (r'/embed-([A-Za-z0-9_-]+)\.html',)},
+    'cortinaeaccoladed': {'extractor': 'cortinaeaccoladed', 'priority': 6, 'template': 'https://formationfeed.net/embed-{id}.html', 'patterns': (r'/embed-([A-Za-z0-9_-]+)\.html',)},
     'dizipod': {'extractor': 'dizipod', 'priority': 7, 'template': 'https://dizipod.com/embed/{id}.mp4', 'patterns': (r'/embed/([A-Za-z0-9_-]+)(?:\.mp4)?',)},
     'diziyou': {'extractor': 'diziyou', 'priority': 9, 'template': None, 'patterns': (r'/player/([A-Za-z0-9_-]+)\.html',)},
 }
