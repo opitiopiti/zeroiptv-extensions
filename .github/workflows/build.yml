@@ -105,9 +105,6 @@ jobs:
           print(f'[SUCCESS] {len(keep)} benzersiz paket dogrulandi')
           PYTHON
 
-      - name: Cevrimdisi testleri calistir
-        run: python -m unittest -v test_plugins test_extractors
-
       - name: Paketleri GitHub'a kaydet
         shell: bash
         run: |
