@@ -1,161 +1,208 @@
-import json
-import re
-from urllib.parse import urljoin, urlsplit
+
+from urllib.parse import urlencode, urlsplit
 
 ID = "hlszone"
-VERSION = 1
+VERSION = 2
 ENABLED = True
 CHANNEL = "stable"
 
-_DEFAULT_ORIGIN = "https://hlszone.com"
-_VIDEO_ID_RE = re.compile(r"/video/([A-Za-z0-9_-]+)")
-_PACKED_RE = re.compile(r"(eval\(function\(p,a,c,k,e,d\).*?\))</script>", re.S)
-_TRACK_PATTERNS = (
-    re.compile(
-        r'"kind"\s*:\s*"captions".*?'
-        r'"file"\s*:\s*"([^"]+)".*?'
-        r'"label"\s*:\s*"([^"]*)".*?'
-        r'"language"\s*:\s*"([^"]*)"',
-        re.S,
-    ),
-    re.compile(
-        r'"label"\s*:\s*"([^"]*)".*?'
-        r'"file"\s*:\s*"([^"]+)".*?'
-        r'"language"\s*:\s*"([^"]*)".*?'
-        r'"kind"\s*:\s*"captions"',
-        re.S,
-    ),
+_API_URL = (
+    "https://zeroiptv-xtream.zeroipday.workers.dev"
+    "/api/extractor/resolve"
 )
 
-_BROWSER_HEADERS = {
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
-}
+
+def _valid_url(url):
+    if not isinstance(url, str):
+        return False
+
+    try:
+        parts = urlsplit(url)
+
+        return (
+            parts.scheme == "https"
+            and bool(parts.hostname)
+            and parts.username is None
+            and parts.password is None
+        )
+
+    except ValueError:
+        return False
 
 
-def _extract_video_id(url: str) -> str:
-    path = urlsplit(url).path
-    match = _VIDEO_ID_RE.search(path)
-    if match:
-        return match.group(1)
-    tail = path.rstrip("/").split("/")[-1].split("?")[0]
-    if not tail:
-        raise ValueError("hlszone video_id bulunamadı")
-    return tail
+def _subtitle_mime(url):
+    path = urlsplit(url).path.lower()
 
-
-def _origin_from_url(url: str) -> str:
-    parts = urlsplit(url)
-    if parts.scheme == "https" and parts.hostname:
-        return f"{parts.scheme}://{parts.hostname}"
-    return _DEFAULT_ORIGIN
-
-
-def _guess_subtitle_mime(url: str) -> str:
-    if urlsplit(url).path.lower().endswith(".srt"):
+    if path.endswith(".srt"):
         return "application/x-subrip"
+
     return "text/vtt"
 
 
-def _extract_subtitles(html: str, base_url: str) -> list[dict]:
-    texts = [html]
-    for packed in _PACKED_RE.findall(html):
-        texts.append(packed)
+def _normalize_language(language):
+    language = (language or "und").lower()
 
-    subtitles = []
-    seen = set()
-
-    for text in texts:
-        for pattern in _TRACK_PATTERNS:
-            for raw_file, raw_label, raw_lang in pattern.findall(text):
-                clean_url = raw_file.replace("\\/", "/").replace("\\\\", "").strip()
-                if not clean_url:
-                    continue
-                full_url = urljoin(base_url, clean_url)
-                parts = urlsplit(full_url)
-                if parts.scheme != "https" or not parts.hostname:
-                    continue
-                if not parts.path.lower().endswith((".vtt", ".srt")):
-                    continue
-                if full_url in seen:
-                    continue
-                seen.add(full_url)
-
-                lang = (raw_lang or "tr").strip().lower()
-                if lang.startswith("tr"):
-                    lang = "tr"
-                label = (raw_label or "Türkçe").strip()
-
-                subtitles.append({
-                    "url": full_url,
-                    "language": lang,
-                    "label": label,
-                    "mimeType": _guess_subtitle_mime(full_url),
-                })
-
-    return subtitles[:50]
+    return {
+        "tur": "tr",
+        "eng": "en",
+        "kor": "ko",
+        "jpn": "ja",
+        "deu": "de",
+        "fra": "fr",
+        "spa": "es",
+        "rus": "ru",
+        "ara": "ar",
+    }.get(language, language)
 
 
 def resolve(ctx, source):
+
     embed_url = source.get("url")
-    if not embed_url:
-        raise ValueError("Eksik hlszone embed URL")
 
-    video_id = _extract_video_id(embed_url)
-    origin = _origin_from_url(embed_url)
-    referer = source.get("referer") or embed_url
+    if not _valid_url(embed_url):
+        raise ValueError("Gecersiz hlszone URL")
 
-    api_url = f"{origin}/player/index.php?data={video_id}&do=getVideo"
-    api_resp = ctx.post(
+    parts = urlsplit(embed_url)
+
+    origin = f"{parts.scheme}://{parts.netloc}"
+
+    # ==============================================
+    # VPS EXTRACTOR API
+    # ==============================================
+
+    query = urlencode({
+        "extractor": ID,
+        "url": embed_url,
+    })
+
+    api_url = f"{_API_URL}?{query}"
+
+    response = ctx.get(
         api_url,
-        data={"hash": video_id, "r": embed_url},
-        referer=embed_url,
         headers={
-            "Accept": "application/json, text/javascript, */*; q=0.01",
-            "Origin": origin,
+            "Accept": "application/json",
         },
         operation="extractor",
         raise_for_status=False,
     )
-    if api_resp.status_code != 200:
-        raise ValueError(f"hlszone API HTTP {api_resp.status_code}")
+
+    if response.status_code != 200:
+        raise ValueError(
+            f"Extractor API HTTP {response.status_code}"
+        )
 
     try:
-        api_json = api_resp.json()
+        result = response.json()
+
     except Exception as exc:
-        raise ValueError("hlszone API geçersiz JSON döndürdü") from exc
+        raise ValueError(
+            "Extractor API gecersiz JSON"
+        ) from exc
 
-    master_url = api_json.get("videoSource") or api_json.get("securedLink")
-    if not master_url:
-        raise ValueError("hlszone videoSource bulunamadı")
+    if not isinstance(result, dict):
+        raise ValueError("Gecersiz extractor cevabi")
 
-    master_url = urljoin(embed_url, str(master_url))
-    parts = urlsplit(master_url)
-    if parts.scheme != "https" or not parts.hostname:
-        raise ValueError("Geçersiz hlszone manifest URL")
+    if not result.get("success"):
+        raise ValueError("Extractor basarisiz")
+
+    # ==============================================
+    # VIDEO
+    # ==============================================
+
+    sources = [
+        item
+        for item in (result.get("sources") or [])
+        if isinstance(item, dict)
+        and _valid_url(item.get("url"))
+    ]
+
+    if not sources:
+        raise ValueError("Video kaynagi bulunamadi")
+
+    video = sources[0]
+
+    video_url = video["url"]
+
+    # ==============================================
+    # AUDIO
+    # ==============================================
+
+    audio = []
+
+    for item in result.get("audio") or []:
+
+        if not isinstance(item, dict):
+            continue
+
+        audio_url = item.get("url")
+
+        if not _valid_url(audio_url):
+            continue
+
+        audio.append({
+            "url": audio_url,
+            "language": _normalize_language(
+                item.get("language")
+            ),
+            "label": item.get("name") or "Unknown",
+            "group_id": item.get("group_id"),
+            "default": bool(item.get("default")),
+        })
+
+    # ==============================================
+    # SUBTITLES
+    # ==============================================
 
     subtitles = []
-    html_resp = ctx.get(
-        embed_url,
-        referer=referer,
-        headers=_BROWSER_HEADERS,
-        operation="extractor",
-        raise_for_status=False,
-    )
-    if html_resp.status_code == 200:
-        subtitles = _extract_subtitles(html_resp.text, html_resp.url)
+    seen = set()
+
+    for item in result.get("subtitles") or []:
+
+        if not isinstance(item, dict):
+            continue
+
+        subtitle_url = item.get("url")
+
+        if not _valid_url(subtitle_url):
+            continue
+
+        if subtitle_url in seen:
+            continue
+
+        seen.add(subtitle_url)
+
+        subtitles.append({
+            "url": subtitle_url,
+            "language": _normalize_language(
+                item.get("language")
+            ),
+            "label": item.get("name") or "Unknown",
+            "mimeType": _subtitle_mime(subtitle_url),
+        })
+
+    # ==============================================
+    # PLAYBACK HEADERS
+    # ==============================================
 
     media_headers = {
         "Accept": "*/*",
-        "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
+        "Accept-Language": (
+            "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7"
+        ),
         "Referer": embed_url,
         "Origin": origin,
     }
 
+    # ==============================================
+    # PLAYBACK RESULT
+    # ==============================================
+
     return {
-        "url": master_url,
+        "url": video_url,
         "mimeType": "application/x-mpegURL",
         "manifestHeaders": dict(media_headers),
         "headers": dict(media_headers),
         "subtitles": subtitles,
+        "audio": audio,
+        "sources": sources,
     }
