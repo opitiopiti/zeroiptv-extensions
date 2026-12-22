@@ -5,7 +5,7 @@ from urllib.parse import urljoin, urlsplit
 ID = "hlszone"
 VERSION = 1
 ENABLED = True
-CHANNEL = "beta"
+CHANNEL = "stable"
 
 _DEFAULT_ORIGIN = "https://hlszone.com"
 _VIDEO_ID_RE = re.compile(r"/video/([A-Za-z0-9_-]+)")
