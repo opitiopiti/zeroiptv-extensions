@@ -1,7 +1,7 @@
 from urllib.parse import urlencode, urlsplit
 
 ID = "imagestoo"
-VERSION = 1
+VERSION = 2
 ENABLED = True
 CHANNEL = "stable"
 
@@ -260,8 +260,13 @@ def resolve(ctx, source):
         "Origin": origin,
     }
 
+    # API tarafından gönderilen genel headers.
     if isinstance(result.get("headers"), dict):
         media_headers.update(result["headers"])
+
+    # ==============================================
+    # MANIFEST HEADERS
+    # ==============================================
 
     manifest_headers = dict(media_headers)
 
@@ -269,6 +274,24 @@ def resolve(ctx, source):
         manifest_headers.update(
             result["manifestHeaders"]
         )
+
+    # ==============================================
+    # AUDIO / SUBTITLE HEADERS
+    # ==============================================
+
+    for track in audio + subtitles:
+
+        if not track.get("url"):
+            continue
+
+        # Genel medya headers değerlerini kullan.
+        track_headers = dict(media_headers)
+
+        # Parçaya özel headers öncelikli olsun.
+        if isinstance(track.get("headers"), dict):
+            track_headers.update(track["headers"])
+
+        track["headers"] = track_headers
 
     # ==============================================
     # PLAYBACK RESULT
