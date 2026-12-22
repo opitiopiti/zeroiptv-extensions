@@ -12,7 +12,7 @@ import unicodedata
 # ================================================================
 ID = "dizibox"
 NAME = "DiziBox"
-VERSION = 16
+VERSION = 17
 TYPE = "series"
 BASE_URL = "https://www.dizibox.live"
 PREVIOUS_HOSTS = ("dizibox.live", "www.dizibox.live")
@@ -601,7 +601,7 @@ def find_sources(ctx, item):
                 continue
             row = dict(row)
             language = {"dub": "tr-dub", "sub": "tr-sub"}.get(row["language"], "unknown")
-            if language == "unknown" or (preferred is not None and language != preferred):
+            if language != "tr-sub":
                 continue
             row["language"] = language
             # The app already knows which language was selected.
