@@ -155,27 +155,52 @@ class DiziBoxSdk4Tests(unittest.TestCase):
         self.assertEqual(len(self.p.find_sources(ctx, self.item())), 1)
         self.assertEqual([u for u, _ in ctx.calls][-1], year_url)
 
+    def missing_variants(self, url):
+        return {url.replace("-bolum-izle/", suffix): {"status": 404}
+                for suffix in ("-bolum-hd-izle/", "-bolum-full-izle/", "-bolum/")}
+
+    def test_hd_candidate_from_android(self):
+        url = self.root().replace("-bolum-izle/", "-bolum-hd-izle/")
+        ctx = Sdk4Context({url: self.page(url)})
+        item = self.item(candidate_paths=[url.removeprefix(BASE)])
+        self.assertEqual(len(self.p.find_sources(ctx, item)), 1)
+        self.assertEqual([u for u, _ in ctx.calls], [url])
+
+    def test_empty_android_candidates_fallback(self):
+        url = self.root()
+        ctx = Sdk4Context({url: self.page(url)})
+        self.assertEqual(len(self.p.find_sources(ctx, self.item(candidate_paths=[]))), 1)
+        self.assertEqual([u for u, _ in ctx.calls], [url])
+
+    def test_hd_fallback_after_standard_missing(self):
+        url = self.root()
+        hd = url.replace("-bolum-izle/", "-bolum-hd-izle/")
+        ctx = Sdk4Context({url: {"status": 404}, hd: self.page(hd)})
+        item = self.item(title="Sample: Series", year=None)
+        self.assertEqual(len(self.p.find_sources(ctx, item)), 1)
+        self.assertEqual([u for u, _ in ctx.calls], [url, hd])
+
     def test_wrong_episode_redirect_rejected(self):
         direct = self.root()
         wrong = self.root(episode=8)
-        ctx = Sdk4Context({direct: {"url": wrong, "body": self.page(wrong, episode=8)}})
+        ctx = Sdk4Context({**self.missing_variants(direct), direct: {"url": wrong, "body": self.page(wrong, episode=8)}})
         self.assertEqual(self.p.find_sources(ctx, self.item(title="Sample: Series", year=None)), [])
-        self.assertEqual(len(ctx.calls), 1)
+        self.assertEqual(len(ctx.calls), 4)
 
     def test_wrong_title_or_heading_rejected(self):
         url = self.root()
         for body in (self.page(url, title="Unrelated programme"), self.page(url, episode=8)):
-            ctx = Sdk4Context({url: body})
+            ctx = Sdk4Context({**self.missing_variants(url), url: body})
             self.assertEqual(self.p.find_sources(ctx, self.item(title="Sample: Series", year=None)), [])
 
     def test_wrong_canonical_rejected(self):
         url = self.root()
-        ctx = Sdk4Context({url: self.page(self.root(episode=8))})
+        ctx = Sdk4Context({**self.missing_variants(url), url: self.page(self.root(episode=8))})
         self.assertEqual(self.p.find_sources(ctx, self.item(title="Sample: Series", year=None)), [])
 
     def test_soft404_without_episode_evidence(self):
         url = self.root()
-        ctx = Sdk4Context({url: '<h1>Sayfa bulunamadı</h1><div id="video-area"><iframe src="'+KING+'"></iframe></div>'})
+        ctx = Sdk4Context({**self.missing_variants(url), url: '<h1>Sayfa bulunamadı</h1><div id="video-area"><iframe src="'+KING+'"></iframe></div>'})
         self.assertEqual(self.p.find_sources(ctx, self.item(title="Sample: Series", year=None)), [])
 
     def test_network_failure_not_empty_result(self):
@@ -230,7 +255,7 @@ class DiziBoxSdk4Tests(unittest.TestCase):
 
     def test_canonical_alone_not_sufficient(self):
         url = self.root()
-        ctx = Sdk4Context({url: f'<link rel="canonical" href="{url}"><div id="video-area"><iframe data-language="tr-sub" src="{KING}"></iframe></div>'})
+        ctx = Sdk4Context({**self.missing_variants(url), url: f'<link rel="canonical" href="{url}"><div id="video-area"><iframe data-language="tr-sub" src="{KING}"></iframe></div>'})
         self.assertEqual(self.p.find_sources(ctx, self.item(title="Sample: Series", year=None)), [])
 
     def test_multiple_inline_same_language_have_distinct_keys(self):

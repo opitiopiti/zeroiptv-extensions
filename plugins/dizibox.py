@@ -465,7 +465,8 @@ def catalogue_candidates(item):
             and path in allowed_paths
         ]
 
-        return list(dict.fromkeys(paths)), titles, year
+        if paths:
+            return list(dict.fromkeys(paths)), titles, year
 
     # Eski Android: yerel URL üretimi.
     paths = [
@@ -474,8 +475,8 @@ def catalogue_candidates(item):
             season=season,
             episode=episode,
         )
-        for slug in slugs
         for pattern in EPISODE_PATTERNS
+        for slug in slugs
     ]
 
     return list(dict.fromkeys(paths)), titles, year
