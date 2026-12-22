@@ -5,7 +5,7 @@ from bs4 import BeautifulSoup
 
 ID = "canlidizi"
 NAME = "CanlıDizi"
-VERSION = 2
+VERSION = 3
 TYPE = "series"
 BASE_URL = "https://www.canlidizi14.org"
 PREVIOUS_HOSTS = ()
@@ -13,14 +13,39 @@ ENABLED = True
 CHANNEL = "stable"
 
 EPISODE_PATTERNS = (
+    "/{slug}-{episode}-bolum-izle.html",
     "/{slug}-{episode}-bolum-izle-full.html",
     "/{slug}-{season}-sezon-{episode}-bolum-izle-full.html",
     "/{slug}-{season}-sezon-{episode}-bolum-izle.html",
 )
 
+_SEASONLESS_PATTERNS = (
+    "/{slug}-{episode}-bolum-izle.html",
+    "/{slug}-{episode}-bolum-izle-full.html",
+)
+
 _PLAYER_URL_RE = re.compile(
     r"https?://(?:www\.)?hlszone\.com/video/[A-Za-z0-9_-]+|/player/video/[A-Za-z0-9_-]+"
 )
+
+_PAGE_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/137.0.0.0 Safari/537.36"
+    ),
+    "Accept": (
+        "text/html,application/xhtml+xml,application/xml;"
+        "q=0.9,image/avif,image/webp,*/*;q=0.8"
+    ),
+    "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
+    "Sec-CH-UA": '"Google Chrome";v="137", "Chromium";v="137", "Not/A)Brand";v="24"',
+    "Sec-CH-UA-Mobile": "?0",
+    "Sec-CH-UA-Platform": '"Windows"',
+    "Sec-Fetch-Dest": "document",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Site": "same-origin",
+}
 
 
 def _resolve_target_languages(item: dict) -> list[str]:
@@ -54,26 +79,38 @@ def _slugify_candidates(item: dict) -> list[str]:
         s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")
         if s and s not in candidates:
             candidates.append(s)
-    return candidates[:16]
+    return candidates[:12]
 
 
 def _build_episode_paths(item: dict) -> list[str]:
-    paths = list(item.get("candidate_paths") or [])
-    if paths:
-        return [p for p in paths if isinstance(p, str) and p.startswith("/")][:64]
-
     season = item.get("season", 1)
     episode = item.get("episode")
     if episode is None:
         return []
 
-    generated = []
-    for slug in _slugify_candidates(item):
+    slugs = _slugify_candidates(item)
+    ordered: list[str] = []
+
+    def _add(path: str) -> None:
+        if isinstance(path, str) and path.startswith("/") and path not in ordered:
+            ordered.append(path)
+
+    # 1) Tek sezon / sezon-sız kalıplar (sezon 1 veya bilinmiyorsa öncelikli)
+    if season in (None, 1):
+        for slug in slugs:
+            for pattern in _SEASONLESS_PATTERNS:
+                _add(pattern.format(slug=slug, episode=episode))
+
+    # 2) Runtime'ın gönderdiği candidate_paths
+    for path in item.get("candidate_paths") or []:
+        _add(path)
+
+    # 3) Sezonlu ve kalan kalıplar
+    for slug in slugs:
         for pattern in EPISODE_PATTERNS:
-            path = pattern.format(slug=slug, season=season, episode=episode)
-            if path not in generated:
-                generated.append(path)
-    return generated[:48]
+            _add(pattern.format(slug=slug, season=season, episode=episode))
+
+    return ordered[:64]
 
 
 def _is_player_url(url: str) -> bool:
@@ -112,6 +149,13 @@ def _extractor_for_player_url(player_url: str) -> str:
     return "canlidizi_player"
 
 
+def _page_headers_for(host: str, referer: str) -> dict[str, str]:
+    headers = dict(_PAGE_HEADERS)
+    headers["Referer"] = referer
+    headers["Origin"] = host
+    return headers
+
+
 def find_sources(ctx, item):
     if item.get("media_type") != "tv":
         return []
@@ -126,11 +170,13 @@ def find_sources(ctx, item):
     player_urls = []
 
     for host in hosts:
+        home_referer = host + "/"
         for path in candidate_paths:
-            page_url = urljoin(host + "/", path.lstrip("/"))
+            page_url = urljoin(home_referer, path.lstrip("/"))
             resp = ctx.get(
                 page_url,
-                referer=host + "/",
+                referer=home_referer,
+                headers=_page_headers_for(host, home_referer),
                 operation="sources",
                 raise_for_status=False,
             )
