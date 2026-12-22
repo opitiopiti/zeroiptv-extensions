@@ -12,7 +12,7 @@ import unicodedata
 # ================================================================
 ID = "dizibox"
 NAME = "DiziBox"
-VERSION = 17
+VERSION = 18
 TYPE = "series"
 BASE_URL = "https://www.dizibox.live"
 PREVIOUS_HOSTS = ("dizibox.live", "www.dizibox.live")
@@ -600,9 +600,15 @@ def find_sources(ctx, item):
             if row.get("episode_page") and episode_root(row["url"]) != root:
                 continue
             row = dict(row)
-            language = {"dub": "tr-dub", "sub": "tr-sub"}.get(row["language"], "unknown")
+            language = {
+                "sub": "tr-sub",
+                "unknown": "tr-sub",
+                "dub": "tr-dub",
+            }.get(row["language"], "other")
+            
             if language != "tr-sub":
                 continue
+            
             row["language"] = language
             # The app already knows which language was selected.
             row["name"] = row["name"].split(" (", 1)[0]
