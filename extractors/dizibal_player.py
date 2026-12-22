@@ -1,7 +1,7 @@
 from urllib.parse import urlencode, urlsplit
 
 ID = "dizibal_player"
-VERSION = 2
+VERSION = 3
 ENABLED = True
 CHANNEL = "stable"
 
@@ -67,7 +67,7 @@ def resolve(ctx, source):
     # ==============================================
 
     query = urlencode({
-        "extractor": ID,
+        "extractor": "dizibal",
         "url": player_url,
     })
 
