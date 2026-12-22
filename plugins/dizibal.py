@@ -5,7 +5,7 @@ from bs4 import BeautifulSoup
 
 ID = "dizibal"
 NAME = "DiziBal"
-VERSION = 3
+VERSION = 4
 TYPE = "series"
 BASE_URL = "https://dizibal.org"
 PREVIOUS_HOSTS = ()
@@ -108,10 +108,28 @@ def _build_episode_paths(item: dict) -> list[str]:
     return ordered[:64]
 
 
-def _extract_player_ids(html: str) -> list[str]:
+def _build_stream_url(
+    script_src: str | None,
+    player_id: str,
+    base_url: str,
+) -> str | None:
+    if not script_src:
+        return None
+
+    abs_script_url = urljoin(base_url, script_src.strip())
+    stream_endpoint = urljoin(abs_script_url, "s.php")
+    sep = "&" if "?" in stream_endpoint else "?"
+
+    return f"{stream_endpoint}{sep}s={player_id}"
+
+
+def _extract_player_entries(
+    html: str,
+    base_url: str,
+) -> list[dict[str, str | None]]:
     soup = BeautifulSoup(html, "html.parser")
 
-    player_ids: list[str] = []
+    entries: list[dict[str, str | None]] = []
     seen: set[str] = set()
 
     for template in soup.select("template[data-tbx-defer]"):
@@ -120,21 +138,33 @@ def _extract_player_ids(html: str) -> list[str]:
             "html.parser",
         )
 
+        script_tag = fragment.select_one("script[src]")
+        script_src = (
+            str(script_tag.get("src") or "").strip()
+            if script_tag
+            else ""
+        )
+
         for player in fragment.select("[data-pv]"):
             data_pv = str(
                 player.get("data-pv") or ""
             ).strip()
 
-            if not data_pv:
-                continue
-
-            if data_pv in seen:
+            if not data_pv or data_pv in seen:
                 continue
 
             seen.add(data_pv)
-            player_ids.append(data_pv)
+            entries.append({
+                "player_id": data_pv,
+                "script_src": script_src or None,
+                "stream_url": _build_stream_url(
+                    script_src,
+                    data_pv,
+                    base_url,
+                ),
+            })
 
-    return player_ids
+    return entries
 
 
 def _page_headers_for(referer: str) -> dict[str, str]:
@@ -161,7 +191,7 @@ def find_sources(ctx, item):
     ]
 
     matched_url = None
-    player_ids: list[str] = []
+    player_entries: list[dict[str, str | None]] = []
 
     for host in hosts:
         home_ref = host.rstrip("/") + "/"
@@ -188,27 +218,35 @@ def find_sources(ctx, item):
                     f"Bölüm sayfası HTTP {resp.status_code}"
                 )
 
-            found = _extract_player_ids(resp.text)
+            found = _extract_player_entries(
+                resp.text,
+                resp.url or page_url,
+            )
 
             if found:
                 matched_url = resp.url
-                player_ids = found
+                player_entries = found
                 break
 
         if matched_url:
             break
 
-    if not matched_url or not player_ids:
+    if not matched_url or not player_entries:
         return []
 
     sources = []
 
-    for idx, player_id in enumerate(player_ids):
+    for idx, entry in enumerate(player_entries):
+        player_id = entry["player_id"]
+        stream_url = entry["stream_url"] or matched_url
+
         for lang in target_languages:
             sources.append({
                 "name": f"DiziBal (dizibal_player) #{idx + 1}",
                 "extractor": "dizibal_player",
-                "url": matched_url,
+                "url": stream_url,
+                "page_url": matched_url,
+                "script_src": entry["script_src"],
                 "player_id": player_id,
                 "language": lang,
                 "key": (
