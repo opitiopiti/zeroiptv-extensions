@@ -12,12 +12,19 @@ import unicodedata
 # ================================================================
 ID = "dizibox"
 NAME = "DiziBox"
-VERSION = 15
+VERSION = 16
 TYPE = "series"
 BASE_URL = "https://www.dizibox.live"
 PREVIOUS_HOSTS = ("dizibox.live", "www.dizibox.live")
 ENABLED = True
 CHANNEL = "stable"
+
+EPISODE_PATTERNS = (
+    "/{slug}-{season}-sezon-{episode}-bolum-izle/",
+    "/{slug}-{season}-sezon-{episode}-bolum-hd-izle/",
+    "/{slug}-{season}-sezon-{episode}-bolum-full-izle/",
+    "/{slug}-{season}-sezon-{episode}-bolum/",
+)
 
 # ================================================================
 # HTTP BAŞLIKLARI
@@ -383,30 +390,114 @@ def catalogue_slug(value):
 
 
 def catalogue_candidates(item):
-    """Genel site araması veya katalog indirmesi yapmaz."""
+    """Android merkezi URL motoru ve eski SDK4 uyumluluğu."""
     if not isinstance(item, dict) or item.get("media_type") != "tv":
         return [], [], None
-    season, episode = item.get("season"), item.get("episode")
-    if type(season) is not int or type(episode) is not int or season < 0 or episode < 1:
+
+    season = item.get("season")
+    episode = item.get("episode")
+
+    if (
+        type(season) is not int
+        or type(episode) is not int
+        or season < 0
+        or episode < 1
+    ):
         return [], [], None
+
     year = item.get("year")
     year = year if type(year) is int and 1000 <= year <= 9999 else None
-    titles = list(dict.fromkeys(slug for slug in
-        (catalogue_slug(item.get("original_title")), catalogue_slug(item.get("title"))) if slug))
+
+    raw_titles = [
+        item.get("original_title"),
+        item.get("title"),
+    ]
+
+    extra_titles = item.get("title_candidates")
+
+    if isinstance(extra_titles, (list, tuple)):
+        raw_titles.extend(extra_titles)
+
+    titles = list(dict.fromkeys(
+        slug for slug in
+        (catalogue_slug(value) for value in raw_titles)
+        if slug
+    ))
+
     slugs = list(titles)
+
+    extra_slugs = item.get("slug_candidates")
+
+    if isinstance(extra_slugs, (list, tuple)):
+        slugs.extend(
+            slug for slug in
+            (catalogue_slug(value) for value in extra_slugs)
+            if slug
+        )
+
     if year:
-        slugs += [f"{slug}-{year}" for slug in titles if not slug.endswith(f"-{year}")]
-    paths = [f"/{slug}-{season}-sezon-{episode}-bolum-izle/" for slug in dict.fromkeys(slugs)]
-    return paths, titles, year
+        slugs.extend(
+            f"{slug}-{year}"
+            for slug in titles
+            if not slug.endswith(f"-{year}")
+        )
+
+    slugs = list(dict.fromkeys(slugs))
+
+    # İzin verilen bölüm adresleri.
+    allowed_paths = {
+        pattern.format(
+            slug=slug,
+            season=season,
+            episode=episode,
+        )
+        for slug in slugs
+        for pattern in EPISODE_PATTERNS
+    }
+
+    # Yeni Android: merkezi motorun ürettiği adresler.
+    supplied_paths = item.get("candidate_paths")
+
+    if isinstance(supplied_paths, (list, tuple)):
+        paths = [
+            path for path in supplied_paths
+            if isinstance(path, str)
+            and path in allowed_paths
+        ]
+
+        return list(dict.fromkeys(paths)), titles, year
+
+    # Eski Android: yerel URL üretimi.
+    paths = [
+        pattern.format(
+            slug=slug,
+            season=season,
+            episode=episode,
+        )
+        for slug in slugs
+        for pattern in EPISODE_PATTERNS
+    ]
+
+    return list(dict.fromkeys(paths)), titles, year
 
 
 def episode_root(raw, base=BASE_URL):
-    """Aynı bölümün /2/, /3/ kaynak sayfaları dahil, tam bölüm kimliği."""
+    """Desteklenen URL biçimleri ve alternatif kaynak sayfaları."""
     relative = path_of(raw, base)
+
     if not relative:
         return ""
+
     path = urlsplit(relative).path
-    m = re.fullmatch(r"(/[a-z0-9-]+-\d+-sezon-\d+-bolum-izle)(?:/\d+)?/?", path, re.I)
+
+    m = re.fullmatch(
+        r"(/[a-z0-9-]+-\d+-sezon-\d+-bolum"
+        r"(?:-(?:hd-|full-)?izle)?)"
+        r"(?:/\d+)?/?",
+        path,
+        re.I,
+    )
+
     return m.group(1).lower() + "/" if m else ""
 
 
@@ -482,7 +573,11 @@ def find_sources(ctx, item):
     preferred = item.get("preferred_language")
     if preferred is not None and preferred not in ("tr-sub", "tr-dub"):
         raise ValueError("SDK4: geçersiz yayın dili")
-    expected_roots = set(candidates)
+    expected_roots = {
+        root
+        for path in candidates
+        if (root := episode_root(path))
+    }
     errors = []
     for path in candidates:
         try:
