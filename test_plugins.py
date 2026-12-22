@@ -339,6 +339,24 @@ class AniarsivTests(unittest.TestCase):
     def ctx(self, pages):
         return FakeContext({(k if k.startswith('https://') else self.p.BASE_URL+k):self.json.dumps(v) for k,v in pages.items()})
 
+    def test_sdk4_episode(self):
+        ctx = self.ctx({'/api/anime/sample': {'baslik':'Sample','yil':2025,'bolumler':[{'slug':'sample-12-bolum','index':12}]}, '/api/bolum/sample-12-bolum':{'links':[{'url':'https://example.com/test.mp4'}]}})
+        rows = self.p.find_sources(ctx, dict(media_type='tv',season=1,episode=12,title='Sample',year=2025))
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]['language'],'unknown')
+
+    def test_sdk4_wrong_identity(self):
+        ctx = self.ctx({'/api/anime/sample': {'baslik':'Other','bolumler':[{'slug':'sample-12-bolum','index':12}]}})
+        self.assertEqual(self.p.find_sources(ctx,dict(media_type='tv',season=1,episode=12,title='Sample')),[])
+        self.assertEqual(len(ctx.calls),1)
+
+    def test_sdk4_no_season_or_language_guess(self):
+        ctx = self.ctx({})
+        item = dict(media_type='tv',season=2,episode=12,title='Sample')
+        self.assertEqual(self.p.find_sources(ctx,item),[])
+        self.assertEqual(self.p.find_sources(ctx,dict(item,season=1,preferred_language='tr-dub')),[])
+        self.assertFalse(ctx.calls)
+
     def test_catalog_only_anime(self):
         ctx = self.ctx({'/api/animes?sirala=yil_desc&page=1&limit=24':{'items':[{'baslik':'Sample','slug':'sample','cover_image':'https://example.com/a.jpg'}]}, '/api/animes?sirala=yil_desc&page=2&limit=24':{'items':[]}})
         self.assertEqual(build.inspect_source(ROOT/'plugins/aniarsiv.py')[1], ['sonbolumler', 'animeler'])

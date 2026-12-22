@@ -1,11 +1,12 @@
-"""AniArşiv — ZeroIPTV SDK 3. JSON API, authorized media only."""
+"""AniArşiv — ZeroIPTV SDK 3/4. JSON API, authorized media only."""
 import json
 import re
+import unicodedata
 from urllib.parse import quote, urlencode, urlsplit
 
 ID = "aniarsiv"
 NAME = "AniArşiv"
-VERSION = 6
+VERSION = 7
 TYPE = "series"
 BASE_URL = "https://aniarsiv.com"
 PREVIOUS_HOSTS = ()
@@ -346,3 +347,66 @@ def get_sources(ctx, path):
 
 def resolve_source(ctx, source):
     return ctx.extract(source['extractor'], source)
+
+def _catalogue_slug(value):
+    value = unicodedata.normalize("NFKD", _text(value).casefold().replace("ı", "i"))
+    value = "".join(c for c in value if not unicodedata.combining(c))
+    if any(c.isalpha() and not c.isascii() for c in value):
+        return ""
+    return re.sub(r"[^a-z0-9]+", "-", value).strip("-")[:250].rstrip("-")
+
+
+def find_sources(ctx, item):
+    """SDK4: verify anime identity and episode against the existing JSON catalogue."""
+    if not isinstance(item, dict) or item.get("media_type") != "tv":
+        return []
+    season, episode = item.get("season"), item.get("episode")
+    # The existing provider exposes only season 1. Never guess season offsets.
+    if type(season) is not int or season != 1 or type(episode) is not int or episode < 1:
+        return []
+    preferred = item.get("preferred_language")
+    if preferred not in (None, "tr-sub", "tr-dub"):
+        raise ValueError("AniArşiv: geçersiz yayın dili")
+    # API source metadata does not establish a language. Do not guess.
+    if preferred is not None:
+        return []
+    titles = [item.get("original_title"), item.get("title")]
+    extra = item.get("title_candidates")
+    if isinstance(extra, (list, tuple)):
+        titles.extend(extra[:32])
+    names = {v for t in titles if (v := _catalogue_slug(t))}
+    if not names:
+        return []
+    slugs = list(dict.fromkeys(v for t in titles if (v := _catalogue_slug(t))))
+    extra = item.get("slug_candidates")
+    if isinstance(extra, (list, tuple)):
+        slugs.extend(v for t in extra[:32] if (v := _catalogue_slug(t)))
+    year = _year(item.get("year"))
+    for slug in list(dict.fromkeys(slugs))[:32]:
+        try:
+            data = _api(ctx, "/api/anime/" + quote(slug, safe=""), "sources")
+        except ValueError as exc:
+            if str(exc) in ("AniArşiv: API HTTP 404", "AniArşiv: API HTTP 410"):
+                continue
+            raise
+        if not isinstance(data, dict):
+            continue
+        actual = {_catalogue_slug(data.get(k)) for k in ("baslik", "ingilizce")}
+        if not names.intersection(actual):
+            continue
+        actual_year = _year(data.get("yil"), data.get("year"))
+        if year and actual_year and year != actual_year:
+            continue
+        for row in _objects(data.get("bolumler")):
+            ep = _text(row.get("slug"))
+            if not SLUG.fullmatch(ep):
+                continue
+            number = _positive(row.get("index")) or _episode_number_from_slug(ep)
+            if number != episode:
+                continue
+            if _episode_number_from_slug(ep) not in (0, episode):
+                continue
+            if _positive(row.get("season") or row.get("season_number")) not in (0, season):
+                continue
+            return get_sources(ctx, "/bolum/" + ep)
+    return []
