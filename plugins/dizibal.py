@@ -242,8 +242,8 @@ def find_sources(ctx, item):
 
         for lang in target_languages:
             sources.append({
-                "name": f"DiziBal (dizibal_player) #{idx + 1}",
-                "extractor": "dizibal_player",
+                "name": f"DiziBal (dizibal) #{idx + 1}",
+                "extractor": "dizibal",
                 "url": stream_url,
                 "page_url": matched_url,
                 "script_src": entry["script_src"],
