@@ -5,7 +5,7 @@ from urllib.parse import urljoin, urlsplit
 ID = "dizilab"
 VERSION = 5
 ENABLED = True
-CHANNEL = "beta"
+CHANNEL = "stable"
 
 _NP_CONFIG_RE = re.compile(r"window\s*\.\s*NP_CONFIG\s*=\s*")
 _ATTR_RE = re.compile(r'([A-Z0-9-]+)\s*=\s*("[^"]*"|[^,]*)', re.I)
