@@ -1,7 +1,7 @@
 from urllib.parse import urlencode, urlsplit
 
 ID = "cortinaeaccoladed"
-VERSION = 1
+VERSION = 2
 ENABLED = True
 CHANNEL = "stable"
 
@@ -9,6 +9,8 @@ _API_URL = (
     "https://zeroiptv-xtream.zeroipday.workers.dev"
     "/api/extractor/resolve"
 )
+
+_USER_AGENT = "Mozilla/5.0"
 
 
 # ==================================================
@@ -32,6 +34,43 @@ def _valid_url(url):
 
     except ValueError:
         return False
+
+
+# ==================================================
+# HEADER BİRLEŞTİRME
+# ==================================================
+
+def _merge_headers(*header_groups):
+    merged = {}
+
+    for group in header_groups:
+
+        if not isinstance(group, dict):
+            continue
+
+        for key, value in group.items():
+
+            if not isinstance(key, str):
+                continue
+
+            if not isinstance(value, str):
+                continue
+
+            key = key.strip()
+            value = value.strip()
+
+            if not key or not value:
+                continue
+
+            if any(c in key or c in value for c in ("\r", "\n", "\0")):
+                continue
+
+            merged[key.lower()] = (key, value)
+
+    return {
+        key: value
+        for key, value in merged.values()
+    }
 
 
 # ==================================================
@@ -138,15 +177,61 @@ def resolve(ctx, source):
         )
 
     # ==============================================
+    # PLAYBACK HEADERS
+    # ==============================================
+
+    embed_parts = urlsplit(embed_url)
+
+    embed_origin = (
+        f"{embed_parts.scheme}://{embed_parts.netloc}"
+    )
+
+    default_headers = {
+        "Accept": "*/*",
+        "Accept-Language": (
+            "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7"
+        ),
+        "User-Agent": _USER_AGENT,
+        "Referer": embed_url,
+        "Origin": embed_origin,
+    }
+
+    # VPS headerları varsayılanlardan önceliklidir.
+
+    media_headers = _merge_headers(
+        default_headers,
+        result.get("headers"),
+    )
+
+    # Manifest headerları genel headerlardan önceliklidir.
+
+    manifest_headers = _merge_headers(
+        media_headers,
+        result.get("manifestHeaders"),
+    )
+
+    # ==============================================
     # VIDEO
     # ==============================================
 
-    sources = [
-        item
-        for item in (result.get("sources") or [])
-        if isinstance(item, dict)
-        and _valid_url(item.get("url"))
-    ]
+    sources = []
+
+    for item in result.get("sources") or []:
+
+        if not isinstance(item, dict):
+            continue
+
+        if not _valid_url(item.get("url")):
+            continue
+
+        video_source = dict(item)
+
+        if isinstance(item.get("headers"), dict):
+            video_source["headers"] = _merge_headers(
+                item["headers"]
+            )
+
+        sources.append(video_source)
 
     direct_url = result.get("url")
 
@@ -201,7 +286,9 @@ def resolve(ctx, source):
             track["channels"] = item["channels"]
 
         if isinstance(item.get("headers"), dict):
-            track["headers"] = dict(item["headers"])
+            track["headers"] = _merge_headers(
+                item["headers"]
+            )
 
         audio.append(track)
 
@@ -246,30 +333,11 @@ def resolve(ctx, source):
         }
 
         if isinstance(item.get("headers"), dict):
-            track["headers"] = dict(item["headers"])
+            track["headers"] = _merge_headers(
+                item["headers"]
+            )
 
         subtitles.append(track)
-
-    # ==============================================
-    # PLAYBACK HEADERS
-    # ==============================================
-
-    media_headers = {
-        "Accept": "*/*",
-        "Accept-Language": (
-            "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7"
-        ),
-    }
-
-    if isinstance(result.get("headers"), dict):
-        media_headers.update(result["headers"])
-
-    manifest_headers = dict(media_headers)
-
-    if isinstance(result.get("manifestHeaders"), dict):
-        manifest_headers.update(
-            result["manifestHeaders"]
-        )
 
     # ==============================================
     # PLAYBACK RESULT
