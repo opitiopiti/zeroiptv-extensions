@@ -1,7 +1,7 @@
 from urllib.parse import urlencode, urlsplit
 
-ID = "dizibal_player"
-VERSION = 3
+ID = "dizibal"
+VERSION = 4
 ENABLED = True
 CHANNEL = "stable"
 
