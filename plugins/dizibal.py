@@ -250,7 +250,7 @@ def find_sources(ctx, item):
                 "player_id": player_id,
                 "language": lang,
                 "key": (
-                    f"dizibal:dizibal_player:{lang}:{player_id}"
+                    f"dizibal:dizibal:{lang}:{player_id}"
                 ),
                 "referer": matched_url,
             })
