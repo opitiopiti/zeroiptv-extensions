@@ -5,7 +5,7 @@ from bs4 import BeautifulSoup
 
 ID = "dizibal"
 NAME = "DiziBal"
-VERSION = 4
+VERSION = 5
 TYPE = "series"
 BASE_URL = "https://dizibal.org"
 PREVIOUS_HOSTS = ()
