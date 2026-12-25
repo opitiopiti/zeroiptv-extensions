@@ -4,7 +4,7 @@ from urllib.parse import parse_qs, urljoin, urlparse
 
 ID = "embed"
 NAME = "embed"
-VERSION = 4
+VERSION = 5
 TYPE = "series"
 BASE_URL = "https://dizisol.com"
 PREVIOUS_HOSTS = ()
@@ -193,11 +193,11 @@ def _get_episodes(ctx, host: str, tmdb_id: int) -> list[dict]:
     if resp.status_code in (404, 410):
         return []
     if resp.status_code != 200:
-        raise ValueError(f"DiziSol API HTTP {resp.status_code}")
+        raise ValueError(f"Embed API HTTP {resp.status_code}")
 
     data = resp.json()
     if not isinstance(data, list):
-        raise ValueError("DiziSol geçersiz bölüm JSON verisi")
+        raise ValueError("Embed geçersiz bölüm JSON verisi")
     return data
 
 
@@ -308,11 +308,11 @@ def find_sources(ctx, item):
 
         for lang in target_languages:
             sources.append({
-                "name": f"DiziSol ({provider})",
+                "name": f"Embed ({provider})",
                 "extractor": extractor,
                 "url": cand["url"],
                 "language": lang,
-                "key": f"dizisol:{tmdb_id}:{season}:{episode}:{provider}:{key_tail}:{lang}",
+                "key": f"embed:{tmdb_id}:{season}:{episode}:{provider}:{key_tail}:{lang}",
                 "referer": matched_host + "/",
                 "declared_subtitles": cand["subtitles"],
             })
