@@ -3,7 +3,7 @@ import re
 from urllib.parse import parse_qs, urljoin, urlparse
 
 ID = "embed"
-NAME = "Embed"
+NAME = "embed"
 VERSION = 4
 TYPE = "series"
 BASE_URL = "https://dizisol.com"
