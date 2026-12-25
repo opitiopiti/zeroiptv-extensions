@@ -12,7 +12,7 @@ TYPE = "series"
 BASE_URL = "https://dizifilmizle.cc"
 PREVIOUS_HOSTS = ()
 ENABLED = True
-CHANNEL = "beta"
+CHANNEL = "stable"
 
 _BASE_PATTERNS = (
     "/dizi/{slug}/sezon-{season}/bolum-{episode}",
