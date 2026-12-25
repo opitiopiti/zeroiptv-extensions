@@ -12,7 +12,7 @@ TYPE = "series"
 BASE_URL = "https://ddizipal2.fit"
 PREVIOUS_HOSTS = ()
 ENABLED = True
-CHANNEL = "stable"
+CHANNEL = "beta"
 
 PLAYER_BASE = "https://play2.pilavyerplay.top/assets/js/s.php?s="
 _BASE_PATTERNS = (
