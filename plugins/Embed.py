@@ -4,7 +4,7 @@ from urllib.parse import parse_qs, urljoin, urlparse
 
 ID = "embed"
 NAME = "Embed"
-VERSION = 3
+VERSION = 4
 TYPE = "series"
 BASE_URL = "https://dizisol.com"
 PREVIOUS_HOSTS = ()
