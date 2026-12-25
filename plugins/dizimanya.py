@@ -12,7 +12,7 @@ TYPE = "series"
 BASE_URL = "https://dizimanya.com"
 PREVIOUS_HOSTS = ()
 ENABLED = True
-CHANNEL = "stable"
+CHANNEL = "beta"
 
 _ENDINGS = ("/", "-izle/", "-izle-full/", "-full-izle/", ".html", "-izle.html", "-izle-full.html", "-full-izle.html", "", "-izle", "-izle-full")
 EPISODE_PATTERNS = tuple(
