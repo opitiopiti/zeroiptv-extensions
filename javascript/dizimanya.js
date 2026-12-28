@@ -1894,7 +1894,7 @@ module.exports.getStreams = function(id, mediaType, season, episode) {
                     if (!u) return true;
                     var liveReq = /^bb-/.test(String(id || "")) || (typeof __isLiveReq === "boolean" && __isLiveReq);
                     if (!liveReq && new RegExp("(?:\\/live\\/|[-_]live[-_.\\/]|live\\.duhnet\\.tv|canli[-_]?yayin|livestream|\\/canli\\/|daioncdn\\.net\\/[^?]*live)", "i").test(u)) return true;
-                    if (new RegExp("(?:\\/(?:fragman|trailer|teaser|tanitim|reklam|preroll|pre-roll|adserver|ads?\\/)|[_-](?:fragman|trailer|teaser|reklam|preroll)\\.(?:mp4|m3u8)|diziroom\\.|video\\.twimg\\.com\\/amplify_video\\/)", "i").test(u)) return true;
+                    if (new RegExp("(?:\\/(?:fragman|trailer|teaser|tanitim|reklam|preroll|pre-roll|adserver|ads?\\/)|[_-](?:fragman|trailer|teaser|reklam|preroll)\\.(?:mp4|m3u8)|diziroom\\.)", "i").test(u)) return true;
                     return false;
                 }
 
