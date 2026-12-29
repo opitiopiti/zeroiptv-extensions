@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 90
 
     env:
+      # tumsistem reposundaki gerçek konuma göre bu iki satırı düzenleyin.
       SCRIPT_PATH: nuvio_eklentileri/convert.py
       PUBLISH_DIR: javascript_encrypted
 
@@ -42,6 +43,11 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.10'
+
+      - name: Set up Node.js for static syntax fallback
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
       - name: Install Python dependencies
         run: |
@@ -106,7 +112,25 @@ jobs:
             cp "$old" "$script_dir/javascript_providers_encrypted/"
           done
 
-          python "$script"
+          # Yalnızca convert.py'nin açıkça tanımladığı kısmi başarı kodu (20)
+          # yayınlamaya izin verir. Anahtar/kurulum/tam başarısızlık hâlâ durur.
+          converter_status=0
+          python "$script" || converter_status=$?
+          case "$converter_status" in
+            0)
+              echo "Tüm eklentiler işlendi."
+              ;;
+            20)
+              echo "::warning::Bazı eklentiler işlenemedi; başarılı çıktılar doğrulanıp yayınlanacak."
+              if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+                printf '%s\n' '### Kısmi JavaScript güncellemesi' 'Başarılı dosyalar yayınlanıyor; başarısız dosyaların önceden doğrulanmış sürümleri korunuyor.' >> "$GITHUB_STEP_SUMMARY"
+              fi
+              ;;
+            *)
+              echo "::error::convert.py kritik hata ile durdu (kod $converter_status). Mevcut yayın korunuyor."
+              exit "$converter_status"
+              ;;
+          esac
 
           # Bütün dosyaları AES-GCM ile doğrula; yanlış anahtar veya düz metin
           # varsa hiçbir dosyayı repoya yayınlama.
