@@ -1,0 +1,169 @@
+name: JavaScript Eklenti Güncelleme Sistemi
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '18 */2 * * *'
+
+concurrency:
+  group: zeroiptv-javascript-update
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    name: JavaScript eklentilerini şifrele ve yayınla
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    env:
+      SCRIPT_PATH: nuvio_eklentileri/convert.py
+      PUBLISH_DIR: javascript_encrypted
+
+    steps:
+      - name: Checkout public extensions repo (main)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Checkout private Python repo
+        uses: actions/checkout@v4
+        with:
+          repository: opitiopiti/tumsistem
+          token: ${{ secrets.M3U_REPO_TOKEN }}
+          path: private_py
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install requests esprima jsbeautifier cryptography
+
+      - name: Encrypt and stage JavaScript files
+        shell: bash
+        env:
+          ZEROJS_KEY: ${{ secrets.ZEROJS_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONUTF8: '1'
+        run: |
+          set -euo pipefail
+          test -n "$ZEROJS_KEY" || { echo "ZEROJS_KEY secret eksik."; exit 1; }
+          script="$GITHUB_WORKSPACE/private_py/$SCRIPT_PATH"
+          test -f "$script" || { echo "Python dosyası bulunamadı: $SCRIPT_PATH"; exit 1; }
+          script_dir="$(dirname "$script")"
+          publish="$GITHUB_WORKSPACE/$PUBLISH_DIR"
+
+          # Sabit anahtarı yalnızca bu çalıştırma için özel Python dizinine yaz.
+          umask 077
+          key_file="$script_dir/.zerojs.key"
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s\n' "$ZEROJS_KEY" > "$key_file"
+
+          mkdir -p "$publish" "$script_dir/javascript_providers" "$script_dir/javascript_providers_encrypted"
+
+          # Şifreleme modunun açık olduğundan emin ol. Anahtarı loglama.
+          python - "$script" "$key_file" <<'PY'
+          import ast
+          import base64
+          import pathlib
+          import sys
+
+          tree = ast.parse(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8-sig"))
+          flags = [
+              node.value.value
+              for node in tree.body
+              if isinstance(node, ast.Assign)
+              and any(isinstance(t, ast.Name) and t.id == "ENCRYPT_JS" for t in node.targets)
+              and isinstance(node.value, ast.Constant)
+          ]
+          if not flags or flags[-1] is not True:
+              raise SystemExit("ENCRYPT_JS = True olmalı.")
+          key = base64.b64decode(pathlib.Path(sys.argv[2]).read_text().strip(), validate=True)
+          if len(key) != 32:
+              raise SystemExit("ZEROJS_KEY 32 byte AES-256 anahtarı olmalı.")
+          PY
+
+          # Geçmiş isim haritası ve şifreli kopyalar, _v2/_v3 adlarını sabit tutar;
+          # değişmeyen dosyalar yeniden şifrelenmeden korunur.
+          if [[ -f "$publish/.provider_names.json" ]]; then
+            cp "$publish/.provider_names.json" "$script_dir/javascript_providers/.provider_names.json"
+          fi
+          shopt -s nullglob
+          for old in "$publish"/*.js; do
+            if [[ "$(head -c 8 "$old")" != "ZEROJS1:" ]]; then
+              echo "Yayın klasöründe açık veya geçersiz JS var: $(basename "$old")"
+              exit 1
+            fi
+            cp "$old" "$script_dir/javascript_providers_encrypted/"
+          done
+
+          python "$script"
+
+          # Bütün dosyaları AES-GCM ile doğrula; yanlış anahtar veya düz metin
+          # varsa hiçbir dosyayı repoya yayınlama.
+          python - "$script_dir" "$publish" "$key_file" <<'PY'
+          import base64
+          import json
+          from pathlib import Path
+          import shutil
+          import sys
+
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+          root, publish, keyfile = map(Path, sys.argv[1:])
+          key = base64.b64decode(keyfile.read_text().strip(), validate=True)
+          cipher = AESGCM(key)
+          files = sorted((root / "javascript_providers_encrypted").glob("*.js"))
+          if not files:
+              raise SystemExit("Şifreli çıktı bulunamadı.")
+          for file in files:
+              raw = file.read_text(encoding="ascii").strip()
+              if not raw.startswith("ZEROJS1:"):
+                  raise SystemExit(f"Geçersiz şifreli çıktı: {file.name}")
+              data = base64.b64decode(raw[8:], validate=True)
+              if len(data) < 28:
+                  raise SystemExit(f"Eksik şifreli çıktı: {file.name}")
+              plaintext = cipher.decrypt(data[:12], data[12:], b"ZEROJS1")
+              if not plaintext.decode("utf-8").strip():
+                  raise SystemExit(f"Boş JavaScript: {file.name}")
+
+          name_map = root / "javascript_providers" / ".provider_names.json"
+          if not isinstance(json.loads(name_map.read_text(encoding="utf-8")), dict):
+              raise SystemExit("Dosya adı haritası geçersiz.")
+          for file in files:
+              shutil.copy2(file, publish / file.name)
+          shutil.copy2(name_map, publish / ".provider_names.json")
+          print(f"{len(files)} şifreli JS dosyası doğrulandı.")
+          PY
+
+      - name: Commit and push encrypted JavaScript files
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # Sadece doğrulanmış JS çıktıları ve isim haritasını ekle.
+          # private_py, .zerojs.key ve okunabilir JS dosyaları yayınlanmaz.
+          shopt -s nullglob
+          files=("$PUBLISH_DIR"/*.js)
+          if (( ${#files[@]} == 0 )); then
+            echo "Yayınlanacak şifreli JS yok."
+            exit 1
+          fi
+          git add -- "${files[@]}" "$PUBLISH_DIR/.provider_names.json"
+          if git diff --cached --quiet; then
+            echo "Değişiklik bulunamadı."
+          else
+            git commit -m "Update encrypted JavaScript extensions"
+            git push origin HEAD:main
+          fi
